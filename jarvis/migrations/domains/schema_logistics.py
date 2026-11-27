@@ -11,6 +11,8 @@ Tables (creation order respects FK dependencies):
   logistics_tasks           — Kanban cards (one per unit of work on a car)
   logistics_vehicle_history — audit trail (every state change)
   logistics_mapping_rules   — event -> action rules (Reguli Dispo)
+  logistics_checklists      — Setări → Checklist, one row per destinatie
+  logistics_care_programs   — Setări → Programe de îngrijire
 
 Every table carries `company_id` (independent module, shared Postgres,
 company_id-scoped per §5 of the design spec). `CREATE TABLE IF NOT EXISTS`
@@ -178,5 +180,38 @@ def create_schema_logistics(conn, cursor):
     ''')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lmr_trigger ON logistics_mapping_rules(trigger_code)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lmr_active ON logistics_mapping_rules(is_active, mode)')
+
+    # ── Checklists: Setări → Checklist, one row per (company, destinatie) —
+    # the UNIQUE constraint is also the upsert key ChecklistRepository.
+    # upsert_for_destinatie() targets via ON CONFLICT. ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_checklists (
+            id SERIAL PRIMARY KEY,
+            company_id INTEGER,
+            destinatie VARCHAR(24) NOT NULL,
+            items JSONB NOT NULL DEFAULT '[]',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (company_id, destinatie)
+        )
+    ''')
+
+    # ── Care programs: Setări → Programe de îngrijire (periodic maintenance
+    # routines; approval_state mirrors the Reguli Dispo Simulare/Activ-style
+    # workflow -- new programs default to pending approval). ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_care_programs (
+            id SERIAL PRIMARY KEY,
+            company_id INTEGER,
+            name VARCHAR(120) NOT NULL,
+            interval_days INTEGER,
+            unit VARCHAR(16),
+            requires_measured_result BOOLEAN NOT NULL DEFAULT TRUE,
+            approval_state VARCHAR(32) NOT NULL DEFAULT 'Așteaptă aprobare',
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_lcp_company ON logistics_care_programs(company_id)')
 
     conn.commit()
