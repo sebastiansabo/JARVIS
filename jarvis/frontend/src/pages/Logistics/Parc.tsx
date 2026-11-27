@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react'
 
-import { PageHeader } from '@/components/shared/PageHeader'
 import { SearchInput } from '@/components/shared/SearchInput'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { Button } from '@/components/ui/button'
@@ -55,7 +54,13 @@ const COLUMNS: { key: keyof ParcVehicleRow; label: string; sortKey: string }[] =
   { key: 'vin', label: 'VIN', sortKey: 'vin' },
 ]
 
-export default function Parc() {
+/** The register (list) view of the unified Parc workspace (ParcWorkspace.tsx
+ * owns the page-level title + Listă/Kanban toggle; this renders only the
+ * filter bar + table). Still reads/writes filters+sort via the URL
+ * querystring -- ParcWorkspace's own `?view=` key lives alongside them, so
+ * every setSearchParams call here merges that key back in instead of
+ * clobbering it (see updateFilters/handleReset below). */
+export function ParcList() {
   const navigate = useNavigate()
   const location = useLocation()
   const [, setSearchParams] = useSearchParams()
@@ -85,9 +90,19 @@ export default function Parc() {
 
   const rows = data?.vehicles ?? []
 
+  // Carry the workspace's own `?view=` key along with every filter write --
+  // buildParcSearchParams only knows about filter/sort keys, so a plain
+  // setSearchParams(buildParcSearchParams(...)) would otherwise wipe
+  // `view` out of the URL on the very first filter change.
+  function withView(params: URLSearchParams, prev: URLSearchParams): URLSearchParams {
+    const view = prev.get('view')
+    if (view) params.set('view', view)
+    return params
+  }
+
   function updateFilters(patch: Partial<ParcFiltersState>) {
     const next: ParcFiltersState = { ...filters, ...patch }
-    setSearchParams(buildParcSearchParams(next), { replace: true })
+    setSearchParams((prev) => withView(buildParcSearchParams(next), prev), { replace: true })
   }
 
   function handleSort(column: string) {
@@ -95,18 +110,18 @@ export default function Parc() {
   }
 
   function handleReset() {
-    setSearchParams(buildParcSearchParams(EMPTY_PARC_FILTERS), { replace: true })
+    setSearchParams((prev) => withView(buildParcSearchParams(EMPTY_PARC_FILTERS), prev), { replace: true })
   }
 
   function handleRowClick(row: ParcVehicleRow) {
-    const qs = buildParcSearchParams(filters).toString()
-    navigate(`/app/logistics/parc/${row.id}${qs ? `?${qs}` : ''}`)
+    // Preserve the FULL current querystring (filters + sort + the
+    // workspace's `?view=`) so Back from the detail page restores
+    // everything exactly as it was.
+    navigate(`/app/service/parc/${row.id}${location.search}`)
   }
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Parc" description="Registrul auto — toate mașinile în custodie" />
-
       <div className="flex flex-wrap items-end gap-2">
         <SearchInput
           value={filters.q}

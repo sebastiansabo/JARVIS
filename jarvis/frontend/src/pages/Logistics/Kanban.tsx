@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { GripVertical, MoreVertical } from 'lucide-react'
 
-import { PageHeader } from '@/components/shared/PageHeader'
 import { SearchInput } from '@/components/shared/SearchInput'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { Button } from '@/components/ui/button'
@@ -297,7 +296,12 @@ function KanbanColumn({
   )
 }
 
-export default function Kanban() {
+/** The Kanban board view of the unified Parc workspace (ParcWorkspace.tsx
+ * owns the page-level title + Listă/Kanban toggle; this renders only the
+ * filter bar + board + move dialogs). Filters stay local state (not
+ * persisted to the URL) -- ParcWorkspace's `?view=` key is the only bit of
+ * Kanban-related state that lives in the querystring. */
+export function ParcBoard() {
   const queryClient = useQueryClient()
   const [filters, setFilters] = useState<KanbanFiltersState>(EMPTY_KANBAN_FILTERS)
   const apiFilters = useMemo(() => toGetBoardFilters(filters), [filters])
@@ -492,8 +496,6 @@ export default function Kanban() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Kanban" description="Panou de lucru — activitățile pe fiecare mașină" />
-
       <div className="flex flex-wrap items-end gap-2">
         <SearchInput
           value={filters.q}

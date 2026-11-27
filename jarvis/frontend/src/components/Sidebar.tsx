@@ -119,23 +119,13 @@ const navItemsDef: NavItem[] = [
     permission: 'can_access_service',
     children: [
       { path: '/app/service/catalog', label: 'Service Catalog', icon: Tag, moduleKey: 'service_catalog', permission: 'can_access_service' },
-    ],
-  },
-  {
-    // JARVIS Parc (logistics/yard-ops) — top-level, own workspace (not
-    // nested under Service/CarPark; mirrors the prototype's framing). No
-    // `permission` yet: role_permissions_v2 can_access_logistics wiring is
-    // Phase-2 (see spine plan progress.md "spine perm" + "nav" rulings) —
-    // visible to any authenticated user for now.
-    // No moduleKey (on the parent OR either child): not (yet) registered in
-    // module_menu_items, so a DB-menu filter would hide it entirely once
-    // dbModuleMap loads (see Cost Centers / Evenimente TD above for the
-    // same pattern) -- visibility rides the `return true` fallthrough in
-    // isItemVisible() instead.
-    path: '/app/logistics', label: 'Parc', icon: Warehouse,
-    children: [
-      { path: '/app/logistics', label: 'Parc', icon: Warehouse },
-      { path: '/app/logistics/kanban', label: 'Kanban', icon: LayoutGrid },
+      // JARVIS Parc (logistics/yard-ops) -- nested under Service. No
+      // moduleKey: not (yet) registered in module_menu_items, so a
+      // DB-menu filter would hide it entirely once dbModuleMap loads (see
+      // Cost Centers / Evenimente TD above for the same pattern) --
+      // visibility rides the parent Service group's can_access_service
+      // gate + the `return true` fallthrough in isItemVisible() instead.
+      { path: '/app/service/parc', label: 'Parc', icon: Warehouse },
     ],
   },
   {

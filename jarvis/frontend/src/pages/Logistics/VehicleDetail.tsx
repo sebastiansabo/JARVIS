@@ -4,12 +4,12 @@ import { PageHeader } from '@/components/shared/PageHeader'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { Button } from '@/components/ui/button'
 
-// Minimal placeholder for /app/logistics/parc/:id -- the real "Fișa
+// Minimal placeholder for /app/service/parc/:id -- the real "Fișa
 // mașinii" (timeline/history, tasks, checklist, costs/care, documents per
 // design spec §4.1) is a later phase. This exists only so a Parc row-click
-// doesn't 404; "Back" from here returns to Parc with filters+sort intact
-// since the Parc link that brought us here preserved the querystring and
-// browser history does the rest.
+// doesn't 404; "Back" from here returns to the Parc workspace with
+// filters+sort+view intact since the Parc link that brought us here
+// preserved the full querystring and browser history does the rest.
 export default function VehicleDetail() {
   const navigate = useNavigate()
 
