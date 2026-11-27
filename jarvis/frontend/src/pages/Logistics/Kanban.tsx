@@ -297,10 +297,11 @@ function KanbanColumn({
 }
 
 /** The Kanban board view of the unified Parc workspace (ParcWorkspace.tsx
- * owns the page-level title + Listă/Kanban toggle; this renders only the
- * filter bar + board + move dialogs). Filters stay local state (not
- * persisted to the URL) -- ParcWorkspace's `?view=` key is the only bit of
- * Kanban-related state that lives in the querystring. */
+ * owns the page-level title + the Azi/Status/Parc/Calendar/Setări tab bar;
+ * this renders only the filter bar + board + move dialogs for the `status`
+ * tab). Filters stay local state (not persisted to the URL) --
+ * ParcWorkspace's `?tab=` key is the only bit of Kanban-related state that
+ * lives in the querystring. */
 export function ParcBoard() {
   const queryClient = useQueryClient()
   const [filters, setFilters] = useState<KanbanFiltersState>(EMPTY_KANBAN_FILTERS)

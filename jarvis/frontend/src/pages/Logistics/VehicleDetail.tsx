@@ -8,8 +8,8 @@ import { Button } from '@/components/ui/button'
 // mașinii" (timeline/history, tasks, checklist, costs/care, documents per
 // design spec §4.1) is a later phase. This exists only so a Parc row-click
 // doesn't 404; "Back" from here returns to the Parc workspace with
-// filters+sort+view intact since the Parc link that brought us here
-// preserved the full querystring and browser history does the rest.
+// filters+sort+tab (?tab=parc) intact since the Parc link that brought us
+// here preserved the full querystring and browser history does the rest.
 export default function VehicleDetail() {
   const navigate = useNavigate()
 

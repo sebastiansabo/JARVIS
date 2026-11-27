@@ -292,11 +292,12 @@ export default function App() {
         <Route path="service/catalog" element={<SuspensePage><ServiceCatalog /></SuspensePage>} />
 
         {/* JARVIS Parc (logistics) -- nested under Service in the sidebar.
-            One workspace page with a Listă/Kanban toggle (replaces the
-            former separate /app/logistics + /app/logistics/kanban pages).
-            Open to all authenticated users for now; proper
-            role_permissions_v2 can_access_logistics wiring is Phase-2 (see
-            spine plan progress.md "spine perm" ruling). */}
+            One workspace page with a 5-tab layout (Azi/Status/Parc/Calendar/
+            Setări, ?tab= in the URL; replaces the former separate
+            /app/logistics + /app/logistics/kanban pages). Open to all
+            authenticated users for now; proper role_permissions_v2
+            can_access_logistics wiring is Phase-2 (see spine plan
+            progress.md "spine perm" ruling). */}
         <Route path="service/parc" element={<SuspensePage><ParcWorkspace /></SuspensePage>} />
         <Route path="service/parc/:id" element={<SuspensePage><ParcVehicleDetail /></SuspensePage>} />
 

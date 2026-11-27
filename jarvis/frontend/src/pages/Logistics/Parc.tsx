@@ -55,11 +55,12 @@ const COLUMNS: { key: keyof ParcVehicleRow; label: string; sortKey: string }[] =
 ]
 
 /** The register (list) view of the unified Parc workspace (ParcWorkspace.tsx
- * owns the page-level title + Listă/Kanban toggle; this renders only the
- * filter bar + table). Still reads/writes filters+sort via the URL
- * querystring -- ParcWorkspace's own `?view=` key lives alongside them, so
- * every setSearchParams call here merges that key back in instead of
- * clobbering it (see updateFilters/handleReset below). */
+ * owns the page-level title + the Azi/Status/Parc/Calendar/Setări tab bar;
+ * this renders only the filter bar + table for the `parc` tab). Still
+ * reads/writes filters+sort via the URL querystring -- ParcWorkspace's own
+ * `?tab=` key lives alongside them, so every setSearchParams call here
+ * merges that key back in instead of clobbering it (see
+ * updateFilters/handleReset below). */
 export function ParcList() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -90,19 +91,19 @@ export function ParcList() {
 
   const rows = data?.vehicles ?? []
 
-  // Carry the workspace's own `?view=` key along with every filter write --
+  // Carry the workspace's own `?tab=` key along with every filter write --
   // buildParcSearchParams only knows about filter/sort keys, so a plain
   // setSearchParams(buildParcSearchParams(...)) would otherwise wipe
-  // `view` out of the URL on the very first filter change.
-  function withView(params: URLSearchParams, prev: URLSearchParams): URLSearchParams {
-    const view = prev.get('view')
-    if (view) params.set('view', view)
+  // `tab` out of the URL on the very first filter change.
+  function withTab(params: URLSearchParams, prev: URLSearchParams): URLSearchParams {
+    const tab = prev.get('tab')
+    if (tab) params.set('tab', tab)
     return params
   }
 
   function updateFilters(patch: Partial<ParcFiltersState>) {
     const next: ParcFiltersState = { ...filters, ...patch }
-    setSearchParams((prev) => withView(buildParcSearchParams(next), prev), { replace: true })
+    setSearchParams((prev) => withTab(buildParcSearchParams(next), prev), { replace: true })
   }
 
   function handleSort(column: string) {
@@ -110,12 +111,12 @@ export function ParcList() {
   }
 
   function handleReset() {
-    setSearchParams((prev) => withView(buildParcSearchParams(EMPTY_PARC_FILTERS), prev), { replace: true })
+    setSearchParams((prev) => withTab(buildParcSearchParams(EMPTY_PARC_FILTERS), prev), { replace: true })
   }
 
   function handleRowClick(row: ParcVehicleRow) {
     // Preserve the FULL current querystring (filters + sort + the
-    // workspace's `?view=`) so Back from the detail page restores
+    // workspace's `?tab=parc`) so Back from the detail page restores
     // everything exactly as it was.
     navigate(`/app/service/parc/${row.id}${location.search}`)
   }
