@@ -126,7 +126,8 @@ def setari_users_cleanup():
 # ── Flask app + fake-login harness (mirrors test_calendar.py) ──────────
 
 class _FakeUser:
-    def __init__(self, company_id):
+    def __init__(self, company_id, user_id=42):
+        self.id = user_id
         self.company_id = company_id
         self.name = 'Test Setari User'
         self.email = 'setari@example.com'
@@ -146,6 +147,7 @@ def app():
 
 
 def _client_as(app, monkeypatch, company_id):
+    import logistics.routes.rules as rules_routes
     import logistics.routes.vehicles as vehicles_routes
 
     user = _FakeUser(company_id)
@@ -154,6 +156,13 @@ def _client_as(app, monkeypatch, company_id):
     # _user_company_id(), which reads `current_user` from its own module
     # namespace -- patching it here is enough for all of them.
     monkeypatch.setattr(vehicles_routes, 'current_user', user)
+    # rules.py additionally reads `current_user` directly (Fix C:
+    # created_by comes from current_user.id) via its own
+    # `from flask_login import current_user` -- that's a separate module
+    # attribute from vehicles_routes.current_user above (mirrors
+    # test_calendar.py/test_move_route.py's pattern of patching both
+    # vehicles_routes and tasks_routes), so it needs its own patch too.
+    monkeypatch.setattr(rules_routes, 'current_user', user)
     return app.test_client()
 
 
@@ -208,6 +217,33 @@ def test_rules_create_rejects_explicit_null_mode_with_400_not_500(app, monkeypat
     client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
     r = client.post('/api/logistics/rules', json={'trigger_code': 'Custom event', 'mode': None})
     assert r.status_code == 400
+
+
+def test_rules_create_over_length_trigger_code_returns_400_not_500(app, monkeypatch, require_real_db, setari_cleanup):
+    """Fix B (validation -> 400, not 500): logistics_mapping_rules.
+    trigger_code is VARCHAR(100) -- a value longer than that must hit
+    psycopg2.DataError and be mapped to 400, not an uncaught 500."""
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    r = client.post('/api/logistics/rules', json={'trigger_code': 'X' * 150, 'mode': 'Simulare'})
+    assert r.status_code == 400
+    assert 'error' in r.get_json()
+
+
+def test_rule_create_sets_created_by_from_session_not_client(app, monkeypatch, require_real_db, setari_cleanup):
+    """Fix C (audit integrity): `created_by` must always be the acting
+    user's own id (from current_user), never whatever the client sends in
+    the body -- a caller trying to forge the audit trail by passing a
+    different created_by must have it silently overwritten."""
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    r = client.post('/api/logistics/rules', json={
+        'trigger_code': 'Custom event', 'mode': 'Simulare', 'created_by': 999999,
+    })
+    assert r.status_code == 201
+    rule = r.get_json()['rule']
+    assert rule['created_by'] == 42, 'created_by must come from current_user.id, not the client-sent value'
+
+    persisted = MappingRuleRepository().get(rule['id'], TEST_COMPANY_ID)
+    assert persisted['created_by'] == 42
 
 
 def test_rules_create_update_delete_are_company_scoped(app, monkeypatch, require_real_db, setari_cleanup):
@@ -327,6 +363,98 @@ def test_locations_create_update_delete_are_company_scoped(app, monkeypatch, req
     assert LocationRepository().get_location_for_company(location_id, TEST_COMPANY_ID) is None
 
 
+def test_location_update_ignores_company_id_in_patch(app, monkeypatch, require_real_db, setari_cleanup):
+    """Fix A (cross-tenant mass-assignment): `company_id` is excluded from
+    LocationRepository's update patch whitelist (LOCATION_UPDATE_FIELDS) --
+    a PUT body that includes it (trying to re-point the location to
+    OTHER_COMPANY_ID) must have it silently dropped, leaving the row in the
+    caller's own company. Other whitelisted fields in the same patch (name)
+    must still apply normally."""
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    r = client.post('/api/logistics/locations', json={'name': 'Depozit IDOR', 'code': f'IDOR-{TEST_COMPANY_ID}'})
+    assert r.status_code == 201
+    location_id = r.get_json()['location']['id']
+
+    r_upd = client.put(
+        f'/api/logistics/locations/{location_id}',
+        json={'name': 'Still Mine', 'company_id': OTHER_COMPANY_ID},
+    )
+    assert r_upd.status_code == 200
+    updated = r_upd.get_json()['location']
+    assert updated['name'] == 'Still Mine', 'the whitelisted name field must still apply'
+    assert updated['company_id'] == TEST_COMPANY_ID, 'company_id in the patch body must be ignored, not applied'
+
+    assert LocationRepository().get_location_for_company(location_id, OTHER_COMPANY_ID) is None
+    still_mine = LocationRepository().get_location_for_company(location_id, TEST_COMPANY_ID)
+    assert still_mine is not None
+    assert still_mine['name'] == 'Still Mine'
+
+
+def test_position_update_repo_ignores_company_id_and_location_id_in_patch(require_real_db, setari_cleanup):
+    """Fix A (cross-tenant mass-assignment): PositionRepository's update
+    patch whitelist (POSITION_UPDATE_FIELDS) excludes BOTH `company_id` and
+    `location_id` -- a patch trying to set either must be silently dropped,
+    leaving the position under its original company and location.
+
+    No PUT route is wired up for positions yet (only create/delete), so
+    this exercises PositionRepository.update_position() directly --
+    mirrors test_care_program_repo_create_rejects_missing_company_id's
+    repo-level pattern below."""
+    location_repo = LocationRepository()
+    position_repo = PositionRepository()
+
+    own_location = location_repo.create_location({
+        'name': 'Hala proprie', 'code': f'HALA-OWN-{TEST_COMPANY_ID}', 'company_id': TEST_COMPANY_ID,
+    })
+    other_location = location_repo.create_location({
+        'name': 'Hala altcuiva', 'code': f'HALA-OTHER-{OTHER_COMPANY_ID}', 'company_id': OTHER_COMPANY_ID,
+    })
+    position = position_repo.create_position({
+        'location_id': own_location['id'], 'code': 'P-IDOR', 'company_id': TEST_COMPANY_ID,
+    })
+
+    updated = position_repo.update_position(
+        position['id'],
+        {'code': 'P-RENAMED', 'company_id': OTHER_COMPANY_ID, 'location_id': other_location['id']},
+        TEST_COMPANY_ID,
+    )
+    assert updated is not None
+    assert updated['code'] == 'P-RENAMED', 'the whitelisted code field must still apply'
+    assert updated['company_id'] == TEST_COMPANY_ID, 'company_id in the patch must be ignored'
+    assert updated['location_id'] == own_location['id'], 'location_id in the patch must be ignored'
+
+
+def test_location_create_duplicate_code_returns_400_not_500(app, monkeypatch, require_real_db, setari_cleanup):
+    """Fix B (validation -> 400, not 500): logistics_locations.code is
+    UNIQUE globally -- a second create with the same code must hit
+    psycopg2.IntegrityError (UniqueViolation) and be mapped to 400, not an
+    uncaught 500."""
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    code = f'DUP-{TEST_COMPANY_ID}'
+
+    r1 = client.post('/api/logistics/locations', json={'name': 'Prima', 'code': code})
+    assert r1.status_code == 201
+
+    r2 = client.post('/api/logistics/locations', json={'name': 'A doua', 'code': code})
+    assert r2.status_code == 400
+    assert 'error' in r2.get_json()
+
+    # Only the first row exists -- the failed insert must not have left a
+    # partial/duplicate row behind (BaseRepository.execute() rolls back).
+    locations = LocationRepository().list_locations(company_id=TEST_COMPANY_ID, active_only=False)
+    assert len([loc for loc in locations if loc['code'] == code]) == 1
+
+
+def test_location_create_over_length_code_returns_400_not_500(app, monkeypatch, require_real_db, setari_cleanup):
+    """Fix B (validation -> 400, not 500): logistics_locations.code is
+    VARCHAR(20) -- a code longer than that must hit psycopg2.DataError
+    (StringDataRightTruncation) and be mapped to 400, not an uncaught 500."""
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    r = client.post('/api/logistics/locations', json={'name': 'Prea lung', 'code': 'X' * 50})
+    assert r.status_code == 400
+    assert 'error' in r.get_json()
+
+
 def test_positions_create_delete_are_company_scoped(app, monkeypatch, require_real_db, setari_cleanup):
     # Monkeypatching `current_user` replaces shared module state, not a
     # per-client identity -- every "own company" action happens before the
@@ -431,6 +559,16 @@ def test_care_programs_get_seeds_defaults_when_empty_and_is_idempotent(app, monk
 
     r2 = client.get('/api/logistics/care-programs')
     assert len(r2.get_json()['care_programs']) == 2, 'a second GET must not create duplicate seed rows'
+
+
+def test_care_program_create_over_length_name_returns_400_not_500(app, monkeypatch, require_real_db, setari_cleanup):
+    """Fix B (validation -> 400, not 500): logistics_care_programs.name is
+    VARCHAR(120) -- a value longer than that must hit psycopg2.DataError
+    and be mapped to 400, not an uncaught 500."""
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    r = client.post('/api/logistics/care-programs', json={'name': 'X' * 200})
+    assert r.status_code == 400
+    assert 'error' in r.get_json()
 
 
 def test_care_programs_create_update_delete_are_company_scoped(app, monkeypatch, require_real_db, setari_cleanup):

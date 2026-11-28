@@ -7,13 +7,20 @@ acting company resolved from `current_user` via the shared
 
 No SQL here (per repo convention) — every query/write goes through
 `CareProgramRepository`. Exception mapping mirrors routes/vehicles.py's
-documented convention: `ValueError -> 400`, anything else -> 500 (logged).
+documented convention: `ValueError -> 400`, extended with the two
+DB-constraint cases a malformed body can hit on create/update:
+  psycopg2.IntegrityError (duplicate/FK, etc.) -> 400
+  psycopg2.DataError      (over-length/malformed value) -> 400
+anything else -> 500 (logged). Both must be caught ahead of a DB-level
+constraint violation surfacing as an uncaught 500 — this is validation
+the DB enforces, not an unexpected server error.
 
 Default seed: a brand-new company has no care programs yet, so the first
 `GET` seeds the two defaults before returning the list.
 """
 import logging
 
+import psycopg2
 from flask import request, jsonify
 from flask_login import login_required
 
@@ -70,6 +77,10 @@ def create_care_program():
         return jsonify({'care_program': program}), 201
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
+    except psycopg2.IntegrityError:
+        return jsonify({'error': 'Date duplicate'}), 400
+    except psycopg2.DataError:
+        return jsonify({'error': 'Date invalide'}), 400
     except Exception as e:
         logger.error('Care program create failed (company_id=%r): %s', company_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500
@@ -89,6 +100,12 @@ def update_care_program(program_id):
         if program is None:
             return jsonify({'error': f'care program {program_id} not found'}), 404
         return jsonify({'care_program': program}), 200
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except psycopg2.IntegrityError:
+        return jsonify({'error': 'Date duplicate'}), 400
+    except psycopg2.DataError:
+        return jsonify({'error': 'Date invalide'}), 400
     except Exception as e:
         logger.error('Care program update failed (program_id=%r, company_id=%r): %s', program_id, company_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500

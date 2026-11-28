@@ -306,6 +306,24 @@ def test_create_task_route_rejects_vehicle_from_other_company(app, monkeypatch, 
     assert tasks == []
 
 
+def test_create_task_route_over_length_type_returns_400_not_500(app, monkeypatch, require_real_db, logistics_cleanup):
+    """Fix B (validation -> 400, not 500): logistics_tasks.type is
+    VARCHAR(20) -- a value longer than that must hit psycopg2.DataError and
+    be mapped to 400, not an uncaught 500."""
+    vrepo = LogisticsVehicleRepository()
+    vehicle = vrepo.create_vehicle({
+        'order_ref': 'AW-TEST-9402', 'model': 'Dacia Sandero',
+        'etapa_parc': 'În stoc', 'company_id': TEST_COMPANY_ID,
+    })
+
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    r = client.post('/api/logistics/tasks', json={
+        'vehicle_id': vehicle['id'], 'action': 'Programare noua', 'type': 'X' * 30,
+    })
+    assert r.status_code == 400
+    assert 'error' in r.get_json()
+
+
 def test_create_task_route_succeeds_for_own_company_vehicle(app, monkeypatch, require_real_db, logistics_cleanup):
     vrepo = LogisticsVehicleRepository()
     vehicle = vrepo.create_vehicle({

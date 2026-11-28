@@ -20,6 +20,17 @@ from core.base_repository import BaseRepository
 LOCATION_FIELDS = {'name', 'code', 'company_id', 'is_active'}
 POSITION_FIELDS = {'location_id', 'code', 'company_id', 'is_active'}
 
+# Fields a caller may set via update_location()/update_position() (as
+# opposed to create, which also allows `company_id`/`location_id` to
+# establish ownership). `company_id` is excluded from both so a patch can
+# never re-point a row to a different tenant; `location_id` is additionally
+# excluded from positions so a patch can never move a bay to a different
+# location out from under its own tenant check -- mirrors
+# CareProgramRepository/MappingRuleRepository's CREATE_FIELDS - {'company_id'}
+# convention.
+LOCATION_UPDATE_FIELDS = LOCATION_FIELDS - {'company_id'}
+POSITION_UPDATE_FIELDS = POSITION_FIELDS - {'company_id', 'location_id'}
+
 
 class LocationRepository(BaseRepository):
     """Data access for logistics_locations."""
@@ -65,8 +76,11 @@ class LocationRepository(BaseRepository):
     def update_location(self, location_id: int, patch: Dict[str, Any], company_id: int) -> Optional[Dict[str, Any]]:
         """Update a location's fields. Scoped to `company_id` — a location
         owned by a different company is left untouched and None is
-        returned (rather than the unrelated company's own record)."""
-        safe_data = {k: v for k, v in patch.items() if k in LOCATION_FIELDS}
+        returned (rather than the unrelated company's own record).
+        `company_id` itself is excluded from the patch whitelist (see
+        LOCATION_UPDATE_FIELDS) so a caller can never re-point a row to a
+        different tenant via the patch body."""
+        safe_data = {k: v for k, v in patch.items() if k in LOCATION_UPDATE_FIELDS}
         if not safe_data:
             return self.get_location_for_company(location_id, company_id)
         sets = [f'{k} = %s' for k in safe_data]
@@ -131,8 +145,11 @@ class PositionRepository(BaseRepository):
     def update_position(self, position_id: int, patch: Dict[str, Any], company_id: int) -> Optional[Dict[str, Any]]:
         """Update a position's fields. Scoped to `company_id` (see class
         docstring note on get_position_by_id for why plain lookups by `id`
-        alone are still kept around for internal callers)."""
-        safe_data = {k: v for k, v in patch.items() if k in POSITION_FIELDS}
+        alone are still kept around for internal callers). `company_id` and
+        `location_id` are both excluded from the patch whitelist (see
+        POSITION_UPDATE_FIELDS) so a caller can never re-point a bay to a
+        different tenant or a different location via the patch body."""
+        safe_data = {k: v for k, v in patch.items() if k in POSITION_UPDATE_FIELDS}
         if not safe_data:
             return self.get_position_for_company(position_id, company_id)
         sets = [f'{k} = %s' for k in safe_data]

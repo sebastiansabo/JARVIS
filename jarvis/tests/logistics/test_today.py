@@ -133,6 +133,49 @@ def test_today_no_in_lucru_task_returns_none(require_real_db, logistics_cleanup)
     assert snapshot['situatia_parcului'] == {'În pregătire': 1}
 
 
+def test_today_blocaje_counts_distinct_vehicles_not_tasks(require_real_db, logistics_cleanup):
+    """Fix D (correctness): `blocaje` is "Mașini cu blocaje" (vehicles with
+    blockages), not a raw task count -- a single vehicle with TWO Blocat
+    tasks must still count as 1, not 2."""
+    vrepo = LogisticsVehicleRepository()
+    trepo = TaskRepository()
+    drepo = DashboardRepository()
+
+    double_blocked_vehicle = vrepo.create_vehicle({
+        'order_ref': 'AW-TEST-8201', 'model': 'Ford Kuga',
+        'etapa_parc': 'În pregătire', 'company_id': TEST_COMPANY_ID,
+    })
+    trepo.create_task({
+        'vehicle_id': double_blocked_vehicle['id'], 'action': 'Lipsă certificat',
+        'type': 'Documente', 'status': 'Blocat',
+        'block_reason': 'Lipsă document', 'block_next_action': 'Contact furnizor',
+        'company_id': TEST_COMPANY_ID,
+    })
+    trepo.create_task({
+        'vehicle_id': double_blocked_vehicle['id'], 'action': 'Lipsă piesă',
+        'type': 'Îngrijire', 'status': 'Blocat',
+        'block_reason': 'Lipsă piesă', 'block_next_action': 'Contact service',
+        'company_id': TEST_COMPANY_ID,
+    })
+
+    single_blocked_vehicle = vrepo.create_vehicle({
+        'order_ref': 'AW-TEST-8202', 'model': 'Opel Corsa',
+        'etapa_parc': 'În pregătire', 'company_id': TEST_COMPANY_ID,
+    })
+    trepo.create_task({
+        'vehicle_id': single_blocked_vehicle['id'], 'action': 'Alt blocaj',
+        'type': 'Documente', 'status': 'Blocat',
+        'block_reason': 'x', 'block_next_action': 'y',
+        'company_id': TEST_COMPANY_ID,
+    })
+
+    snapshot = drepo.today(TEST_COMPANY_ID, TODAY)
+
+    # 2 vehicles with blockages (3 Blocat tasks total) -- COUNT(DISTINCT
+    # vehicle_id), not COUNT(*).
+    assert snapshot['blocaje'] == 2
+
+
 def test_today_cross_company_isolation(require_real_db, logistics_cleanup, other_company_cleanup):
     vrepo = LogisticsVehicleRepository()
     trepo = TaskRepository()

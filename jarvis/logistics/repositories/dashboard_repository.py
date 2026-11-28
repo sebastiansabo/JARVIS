@@ -44,9 +44,13 @@ class DashboardRepository(BaseRepository):
                                 joined to vehicle model/order_ref
           masini_in_custodie — count of vehicles for the company
           programari_azi     — count of today's `Programare`-type tasks
-          blocaje            — count of `Blocat` tasks for the company (not
+          blocaje            — count of DISTINCT vehicles with at least one
+                                `Blocat` task for the company (not
                                 date-scoped — a blockage doesn't stop
-                                mattering at midnight)
+                                mattering at midnight). "Mașini cu blocaje"
+                                is a vehicle count, not a task count — a
+                                vehicle blocked by two separate tasks must
+                                still only count once.
           situatia_parcului  — {etapa_parc: count} over the company's vehicles
           agenda              — same list as activitati_azi, ordered by due_at
           activitate_in_lucru — the first `În lucru` task (oldest first,
@@ -73,8 +77,11 @@ class DashboardRepository(BaseRepository):
         )
         masini_in_custodie = masini_row['cnt'] if masini_row else 0
 
+        # "Mașini cu blocaje" (vehicles with blockages) — COUNT(DISTINCT
+        # vehicle_id), not COUNT(*): a vehicle with two Blocat tasks must
+        # still count as one blocked car, not two.
         blocaje_row = self.query_one(
-            'SELECT COUNT(*) AS cnt FROM logistics_tasks WHERE company_id = %s AND status = %s',
+            'SELECT COUNT(DISTINCT vehicle_id) AS cnt FROM logistics_tasks WHERE company_id = %s AND status = %s',
             (company_id, _BLOCAT),
         )
         blocaje = blocaje_row['cnt'] if blocaje_row else 0

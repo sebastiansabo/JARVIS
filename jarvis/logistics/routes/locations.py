@@ -7,8 +7,14 @@ acting company resolved from `current_user` via the shared
 
 No SQL here (per repo convention) — every query/write goes through
 `LocationRepository`/`PositionRepository`. Exception mapping mirrors
-routes/vehicles.py's documented convention: `ValueError -> 400`, anything
-else -> 500 (logged).
+routes/vehicles.py's documented convention: `ValueError -> 400`, extended
+with the two DB-constraint cases a malformed/duplicate body can hit on
+create/update:
+  psycopg2.IntegrityError (duplicate `code`, FK, etc.) -> 400
+  psycopg2.DataError      (over-length/malformed value)  -> 400
+anything else -> 500 (logged). Both must be caught ahead of a DB-level
+constraint violation surfacing as an uncaught 500 — this is validation
+the DB enforces, not an unexpected server error.
 
 Default seed: a brand-new company has no locations yet, so the first
 `GET` seeds the three default yards + their bays before returning the
@@ -16,6 +22,7 @@ list.
 """
 import logging
 
+import psycopg2
 from flask import request, jsonify
 from flask_login import login_required
 
@@ -101,6 +108,10 @@ def create_location():
         return jsonify({'location': location}), 201
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
+    except psycopg2.IntegrityError:
+        return jsonify({'error': 'Cod duplicat'}), 400
+    except psycopg2.DataError:
+        return jsonify({'error': 'Date invalide'}), 400
     except Exception as e:
         logger.error('Location create failed (company_id=%r): %s', company_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500
@@ -123,6 +134,10 @@ def update_location(location_id):
         return jsonify({'location': location}), 200
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
+    except psycopg2.IntegrityError:
+        return jsonify({'error': 'Cod duplicat'}), 400
+    except psycopg2.DataError:
+        return jsonify({'error': 'Date invalide'}), 400
     except Exception as e:
         logger.error('Location update failed (location_id=%r, company_id=%r): %s', location_id, company_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500
@@ -173,6 +188,10 @@ def create_position(location_id):
         return jsonify({'position': position}), 201
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
+    except psycopg2.IntegrityError:
+        return jsonify({'error': 'Cod duplicat'}), 400
+    except psycopg2.DataError:
+        return jsonify({'error': 'Date invalide'}), 400
     except Exception as e:
         logger.error('Position create failed (location_id=%r, company_id=%r): %s', location_id, company_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500

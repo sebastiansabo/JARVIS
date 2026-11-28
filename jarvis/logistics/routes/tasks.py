@@ -12,14 +12,18 @@ docstring for the Phase-1 scope this rides on).
 No SQL here (per repo convention) — every query/write goes through
 `TaskRepository`/`LogisticsVehicleRepository`/`logistics.services.moves.move_task`.
 Exception mapping mirrors routes/vehicles.py's documented convention,
-extended with the two move-specific cases:
-  MoveError       -> 400 {error: <code>}  (a gate rejected the move)
-  ValueError      -> 400
-  PermissionError -> 403  (task/vehicle belongs to another company)
-  anything else   -> 500 (logged)
+extended with the move-specific cases and the two DB-constraint cases a
+malformed create body can hit:
+  MoveError                -> 400 {error: <code>}  (a gate rejected the move)
+  ValueError                -> 400
+  psycopg2.IntegrityError   -> 400  (duplicate/FK, etc.)
+  psycopg2.DataError        -> 400  (over-length/malformed value)
+  PermissionError           -> 403  (task/vehicle belongs to another company)
+  anything else             -> 500 (logged)
 """
 import logging
 
+import psycopg2
 from flask import request, jsonify
 from flask_login import login_required, current_user
 
@@ -192,6 +196,10 @@ def create_task_route():
         return jsonify({'task': task}), 201
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
+    except psycopg2.IntegrityError:
+        return jsonify({'error': 'Date duplicate'}), 400
+    except psycopg2.DataError:
+        return jsonify({'error': 'Date invalide'}), 400
     except Exception as e:
         logger.error(
             'Task create failed (vehicle_id=%r, company_id=%r): %s',
