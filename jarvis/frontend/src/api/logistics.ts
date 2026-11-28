@@ -134,6 +134,49 @@ export interface DashboardSnapshot {
   activitate_in_lucru: DashboardTaskCard | null
 }
 
+// ── Calendar (GET /api/logistics/calendar) ──────────────────────────────
+// Mirrors jarvis/logistics/repositories/task_repository.py::list_appointments
+// response shape -- see that method's docstring for the `resource` field's
+// derivation (assignee + type, or just type when there's no assignee).
+export interface CalendarAppointment {
+  id: number
+  title: string
+  type: string
+  vehicle_model: string | null
+  order_ref: string
+  /** YYYY-MM-DD, the day due_at falls on. */
+  day: string
+  /** Full due_at ISO timestamp, or null -- list_appointments never returns
+   * a row with a null due_at, but the field stays nullable for defensive
+   * parsing on the frontend. */
+  time: string | null
+  resource: string
+}
+
+export interface GetCalendarRange {
+  from: string // YYYY-MM-DD
+  to: string // YYYY-MM-DD
+}
+
+// ── Task create (POST /api/logistics/tasks) ─────────────────────────────
+// Mirrors jarvis/logistics/routes/tasks.py::create_task_route's body/
+// response contract -- the minimal create path backing the Calendar tab's
+// "Programare nouă" dialog.
+export interface CreateTaskPayload {
+  vehicle_id: number
+  action: string
+  type: string
+  assignee?: string
+  due_at?: string
+}
+
+// Returned task shape is the raw logistics_tasks row (TaskRepository.
+// create_task's RETURNING *) -- same note as MovedTask above.
+export interface CreatedTask {
+  id: number
+  [key: string]: unknown
+}
+
 export const logisticsApi = {
   // company_id is never sent from the client -- the backend resolves the
   // acting company from current_user (see jarvis/logistics/routes/vehicles.py).
@@ -168,4 +211,19 @@ export const logisticsApi = {
   // See jarvis/logistics/routes/dashboard.py -- company_id is never sent
   // from the client, same note as listVehicles/getBoard above.
   getToday: () => api.get<DashboardSnapshot>('/api/logistics/today'),
+
+  // See jarvis/logistics/routes/calendar.py -- `from`/`to` are optional;
+  // omitting either lets the backend default to the current week. Same
+  // company-scoping note as listVehicles/getBoard above.
+  getCalendar: (range: Partial<GetCalendarRange> = {}) => {
+    const params: Record<string, string> = {}
+    if (range.from) params.from = range.from
+    if (range.to) params.to = range.to
+    return api.get<{ appointments: CalendarAppointment[] }>('/api/logistics/calendar', params)
+  },
+
+  // See jarvis/logistics/routes/tasks.py::create_task_route -- the backend
+  // 403s if vehicle_id doesn't belong to the caller's own company.
+  createTask: (payload: CreateTaskPayload) =>
+    api.post<{ task: CreatedTask }>('/api/logistics/tasks', payload),
 }

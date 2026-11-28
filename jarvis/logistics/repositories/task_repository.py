@@ -3,6 +3,7 @@
 Mirrors carpark/repositories/vehicle_repository.py's style: BaseRepository
 for connection handling, a server-field-safe whitelist for create/update.
 """
+from datetime import date
 from typing import Any, Dict, List, Optional
 
 from psycopg2.extras import Json
@@ -186,6 +187,56 @@ class TaskRepository(BaseRepository):
             # the schema default/callers only ever write the 4 known values)
             # is dropped rather than crashing the whole board.
         return board
+
+    def list_appointments(self, company_id: int, date_from: date, date_to: date) -> List[Dict[str, Any]]:
+        """Calendar appointments (Task 5 of the workspace plan) — tasks whose
+        `due_at` falls on a day inside `[date_from, date_to]` (inclusive),
+        for the Calendar tab's week view.
+
+        A task with no `due_at` has no scheduled day and can never appear on
+        a calendar, so it's excluded outright (unlike get_board()/today(),
+        which still show undated tasks elsewhere).
+
+        The day-range filter runs in SQL (`t.due_at::date BETWEEN %s AND %s`)
+        -- dict_from_row serializes due_at to an ISO string, which can't be
+        date-compared correctly in Python (mirrors DashboardRepository.today's
+        same note on today-filtering).
+
+        Each returned dict has exactly 7 keys: id, title (the task's
+        `action`), type, vehicle_model, order_ref, day (`due_at::date`, ISO
+        string via dict_from_row), time (the full `due_at` ISO timestamp),
+        resource. `resource` is the display label the week view groups/badges
+        by -- `"{assignee} · {type}"` when an assignee is set (e.g.
+        "Logistică · Programare"), falling back to just `type` when there's
+        no assignee (never blank).
+
+        Ordered by due_at ascending (then id) so a day's appointments render
+        in chronological order and ties are stable across calls.
+        """
+        rows = self.query_all(
+            '''
+            SELECT
+                t.id, t.action AS title, t.type,
+                v.model AS vehicle_model, v.order_ref,
+                t.due_at::date AS day, t.due_at AS time,
+                t.assignee
+            FROM logistics_tasks t
+            JOIN logistics_vehicles v ON t.vehicle_id = v.id
+            WHERE t.company_id = %s
+              AND t.due_at IS NOT NULL
+              AND t.due_at::date BETWEEN %s AND %s
+            ORDER BY t.due_at ASC, t.id ASC
+            ''',
+            (company_id, date_from, date_to),
+        )
+
+        appointments = []
+        for row in rows:
+            assignee = row.pop('assignee', None)
+            task_type = row.get('type')
+            row['resource'] = f'{assignee} · {task_type}' if assignee else (task_type or '')
+            appointments.append(row)
+        return appointments
 
     def list_tasks(self, filters: Dict[str, Any] = None) -> List[Dict[str, Any]]:
         """List tasks matching filters: company_id, vehicle_id, status, type,

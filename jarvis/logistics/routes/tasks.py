@@ -1,5 +1,7 @@
 """Kanban board routes — the browser-facing Panou de lucru API: the
-read-only board (Task 7) plus the move action (Task 8's `POST .../move`).
+read-only board (Task 7), the move action (Task 8's `POST .../move`), and a
+minimal task-create endpoint (Task 6 of the workspace plan — backs the
+Calendar tab's "Programare nouă" dialog).
 
 Same surface as routes/vehicles.py (NOT jarvis-alpha's server-to-server
 intake feed in routes/intake.py) — gated by `@login_required`, with the
@@ -8,12 +10,12 @@ acting company resolved from `current_user` via the shared
 docstring for the Phase-1 scope this rides on).
 
 No SQL here (per repo convention) — every query/write goes through
-`TaskRepository`/`logistics.services.moves.move_task`. Exception mapping
-mirrors routes/vehicles.py's documented convention, extended with the two
-move-specific cases:
+`TaskRepository`/`LogisticsVehicleRepository`/`logistics.services.moves.move_task`.
+Exception mapping mirrors routes/vehicles.py's documented convention,
+extended with the two move-specific cases:
   MoveError       -> 400 {error: <code>}  (a gate rejected the move)
   ValueError      -> 400
-  PermissionError -> 403  (task belongs to another company)
+  PermissionError -> 403  (task/vehicle belongs to another company)
   anything else   -> 500 (logged)
 """
 import logging
@@ -23,18 +25,23 @@ from flask_login import login_required, current_user
 
 from logistics import logistics_bp
 from logistics.repositories.task_repository import BOARD_STATUSES, TaskRepository
+from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 from logistics.services.moves import MoveError, move_task
 from .vehicles import _user_company_id
 
 logger = logging.getLogger('jarvis.logistics')
 
 _task_repo = TaskRepository()
+_vehicle_repo = LogisticsVehicleRepository()
 
 # Query-string keys forwarded straight through to get_board()'s filters
 # dict when present and non-empty. location_id is handled separately (needs
 # int coercion); company_id is never taken from the client -- it always
 # comes from current_user below (see _user_company_id).
 _PASSTHROUGH_FILTER_KEYS = ('q', 'assignee')
+
+# Required body fields for the minimal create-task endpoint below.
+_CREATE_TASK_REQUIRED_FIELDS = ('vehicle_id', 'action', 'type')
 
 
 @logistics_bp.route('/api/logistics/board', methods=['GET'])
@@ -134,5 +141,60 @@ def move_task_route(task_id):
         logger.error(
             'Task move failed (task_id=%r, to_status=%r): %s',
             task_id, to_status, e, exc_info=True,
+        )
+        return jsonify({'error': 'Internal error'}), 500
+
+
+@logistics_bp.route('/api/logistics/tasks', methods=['POST'])
+@login_required
+def create_task_route():
+    """Create a new task (Kanban card) — the minimal create path backing
+    the Calendar tab's "Programare nouă" dialog (Task 6 of the workspace
+    plan). Body: `{vehicle_id, action, type, assignee?, due_at?}`.
+
+    Cross-tenant write guard: the target vehicle must belong to the
+    caller's own company (see _user_company_id) — mirrors
+    move_task_route's guard, so a vehicle_id from another tenant 403s
+    rather than silently creating a task under someone else's vehicle (or
+    404ing, which would let a probing client distinguish "not yours" from
+    "doesn't exist").
+    """
+    body = request.get_json(silent=True) or {}
+
+    missing = [f for f in _CREATE_TASK_REQUIRED_FIELDS if not body.get(f)]
+    if missing:
+        return jsonify({'error': f"missing required field(s): {', '.join(missing)}"}), 400
+
+    vehicle_id = body.get('vehicle_id')
+    if not isinstance(vehicle_id, int):
+        return jsonify({'error': 'vehicle_id must be an integer'}), 400
+
+    vehicle = _vehicle_repo.get_vehicle_by_id(vehicle_id)
+    if vehicle is None:
+        return jsonify({'error': f'vehicle {vehicle_id} not found'}), 400
+
+    caller_company_id = _user_company_id()
+    # Fail closed -- same None-vs-None guard as move_task_route above.
+    if caller_company_id is None or vehicle.get('company_id') != caller_company_id:
+        return jsonify({'error': 'Forbidden'}), 403
+
+    data = {
+        'vehicle_id': vehicle_id,
+        'action': body.get('action'),
+        'type': body.get('type'),
+        'assignee': body.get('assignee'),
+        'due_at': body.get('due_at'),
+        'company_id': caller_company_id,
+    }
+
+    try:
+        task = _task_repo.create_task(data)
+        return jsonify({'task': task}), 201
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        logger.error(
+            'Task create failed (vehicle_id=%r, company_id=%r): %s',
+            vehicle_id, caller_company_id, e, exc_info=True,
         )
         return jsonify({'error': 'Internal error'}), 500
