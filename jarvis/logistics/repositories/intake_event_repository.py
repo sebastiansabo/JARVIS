@@ -41,3 +41,18 @@ class IntakeEventRepository(BaseRepository):
             'SELECT * FROM logistics_intake_events WHERE order_ref = %s ORDER BY event_ts ASC',
             (order_ref,),
         )
+
+    def list_recent(self, company_id: int, limit: int = 50) -> List[Dict[str, Any]]:
+        """Most recent events for one company, newest first — the
+        Setări → Sincronizare panel's event log (`GET /api/logistics/
+        intake/events`). Company-scoped, unlike list_for_order() above
+        (order_ref is globally unique, so that lookup needs no filter)."""
+        return self.query_all(
+            '''
+            SELECT * FROM logistics_intake_events
+            WHERE company_id = %s
+            ORDER BY received_at DESC, id DESC
+            LIMIT %s
+            ''',
+            (company_id, limit),
+        )

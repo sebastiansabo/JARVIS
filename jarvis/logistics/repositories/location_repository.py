@@ -1,5 +1,17 @@
 """Location Repository — Data access for logistics_locations and
 logistics_positions (the physical yard map: location -> bays).
+
+update_location()/delete_location() (and the Position equivalents) are
+company-scoped: `company_id` is always part of the WHERE clause (never a
+plain `id` lookup), mirroring CareProgramRepository's convention — a
+caller stuck with the wrong tenant's id can't mutate/remove another
+company's location/position. `get_location_by_id`/`get_position_by_id`
+stay UNSCOPED on purpose — `services/moves.py` uses them for an internal
+lookup during reception confirmation, where the caller has already
+established the task/vehicle's own company via its own guard; the
+company-scoped `get_location_for_company`/`get_position_for_company`
+below are for routes that need to prove ownership themselves (e.g. the
+Setări → Locații nested-positions endpoints).
 """
 from typing import Any, Dict, List, Optional
 
@@ -29,8 +41,18 @@ class LocationRepository(BaseRepository):
     def get_location_by_id(self, location_id: int) -> Optional[Dict[str, Any]]:
         return self.query_one('SELECT * FROM logistics_locations WHERE id = %s', (location_id,))
 
+    def get_location_for_company(self, location_id: int, company_id: int) -> Optional[Dict[str, Any]]:
+        """Company-scoped lookup — used by routes to prove ownership
+        before a mutate (including nested position create/delete)."""
+        return self.query_one(
+            'SELECT * FROM logistics_locations WHERE id = %s AND company_id = %s',
+            (location_id, company_id),
+        )
+
     def create_location(self, data: Dict[str, Any]) -> Dict[str, Any]:
         safe_data = {k: v for k, v in data.items() if k in LOCATION_FIELDS}
+        if not safe_data.get('company_id'):
+            raise ValueError('company_id is required')
         if not safe_data.get('name') or not safe_data.get('code'):
             raise ValueError('name and code are required')
         columns = list(safe_data.keys())
@@ -40,15 +62,28 @@ class LocationRepository(BaseRepository):
             tuple(safe_data[c] for c in columns), returning=True
         )
 
-    def update_location(self, location_id: int, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def update_location(self, location_id: int, patch: Dict[str, Any], company_id: int) -> Optional[Dict[str, Any]]:
+        """Update a location's fields. Scoped to `company_id` — a location
+        owned by a different company is left untouched and None is
+        returned (rather than the unrelated company's own record)."""
         safe_data = {k: v for k, v in patch.items() if k in LOCATION_FIELDS}
         if not safe_data:
-            return self.get_location_by_id(location_id)
+            return self.get_location_for_company(location_id, company_id)
         sets = [f'{k} = %s' for k in safe_data]
-        params = list(safe_data.values()) + [location_id]
+        params = list(safe_data.values()) + [location_id, company_id]
         return self.execute(
-            f"UPDATE logistics_locations SET {', '.join(sets)} WHERE id = %s RETURNING *",
+            f"UPDATE logistics_locations SET {', '.join(sets)} WHERE id = %s AND company_id = %s RETURNING *",
             tuple(params), returning=True
+        )
+
+    def delete_location(self, location_id: int, company_id: int) -> int:
+        """Delete a location. Scoped to `company_id` — returns the number
+        of rows removed (0 if owned by a different company or doesn't
+        exist). Cascades to its positions (logistics_positions.location_id
+        is ON DELETE CASCADE)."""
+        return self.execute(
+            'DELETE FROM logistics_locations WHERE id = %s AND company_id = %s',
+            (location_id, company_id),
         )
 
 
@@ -72,8 +107,18 @@ class PositionRepository(BaseRepository):
     def get_position_by_id(self, position_id: int) -> Optional[Dict[str, Any]]:
         return self.query_one('SELECT * FROM logistics_positions WHERE id = %s', (position_id,))
 
+    def get_position_for_company(self, position_id: int, company_id: int) -> Optional[Dict[str, Any]]:
+        """Company-scoped lookup — used by routes to prove ownership
+        before a mutate."""
+        return self.query_one(
+            'SELECT * FROM logistics_positions WHERE id = %s AND company_id = %s',
+            (position_id, company_id),
+        )
+
     def create_position(self, data: Dict[str, Any]) -> Dict[str, Any]:
         safe_data = {k: v for k, v in data.items() if k in POSITION_FIELDS}
+        if not safe_data.get('company_id'):
+            raise ValueError('company_id is required')
         if not safe_data.get('location_id') or not safe_data.get('code'):
             raise ValueError('location_id and code are required')
         columns = list(safe_data.keys())
@@ -83,13 +128,25 @@ class PositionRepository(BaseRepository):
             tuple(safe_data[c] for c in columns), returning=True
         )
 
-    def update_position(self, position_id: int, patch: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def update_position(self, position_id: int, patch: Dict[str, Any], company_id: int) -> Optional[Dict[str, Any]]:
+        """Update a position's fields. Scoped to `company_id` (see class
+        docstring note on get_position_by_id for why plain lookups by `id`
+        alone are still kept around for internal callers)."""
         safe_data = {k: v for k, v in patch.items() if k in POSITION_FIELDS}
         if not safe_data:
-            return self.get_position_by_id(position_id)
+            return self.get_position_for_company(position_id, company_id)
         sets = [f'{k} = %s' for k in safe_data]
-        params = list(safe_data.values()) + [position_id]
+        params = list(safe_data.values()) + [position_id, company_id]
         return self.execute(
-            f"UPDATE logistics_positions SET {', '.join(sets)} WHERE id = %s RETURNING *",
+            f"UPDATE logistics_positions SET {', '.join(sets)} WHERE id = %s AND company_id = %s RETURNING *",
             tuple(params), returning=True
+        )
+
+    def delete_position(self, position_id: int, company_id: int) -> int:
+        """Delete a position. Scoped to `company_id` — returns the number
+        of rows removed (0 if owned by a different company or doesn't
+        exist)."""
+        return self.execute(
+            'DELETE FROM logistics_positions WHERE id = %s AND company_id = %s',
+            (position_id, company_id),
         )

@@ -38,6 +38,12 @@ class CareProgramRepository(BaseRepository):
 
     def create(self, data: Dict[str, Any]) -> Dict[str, Any]:
         safe_data = {k: v for k, v in data.items() if k in CARE_PROGRAM_CREATE_FIELDS}
+        # Carry-forward fix (Task 2 review): company_id was previously
+        # unguarded here, so a caller that forgot to pass it would silently
+        # insert a NULL-company orphan row instead of failing loudly. The
+        # route MUST always pass company_id from current_user.
+        if not safe_data.get('company_id'):
+            raise ValueError('company_id is required')
         if not safe_data.get('name'):
             raise ValueError('name is required')
 

@@ -12,19 +12,37 @@ or a Task-1 repository. Exception mapping:
   ValueError      -> 400
   PermissionError -> 403
   anything else   -> 500 (logged)
+
+Two more routes live here (added for Task 11, Setări → Sincronizare):
+`GET /api/logistics/intake/events` and `POST /api/logistics/intake/
+simulate` — unlike the jarvis-alpha-facing routes above, these are
+browser-facing (`@login_required`, company from `current_user`, same
+pattern as routes/vehicles.py), not shared-secret.
 """
 import hmac
 import logging
 import os
+import time
+import uuid
 
 from flask import request, jsonify
+from flask_login import login_required
 
 from logistics import logistics_bp
 from logistics.repositories.intake_event_repository import IntakeEventRepository
 from logistics.repositories.mapping_rule_repository import MappingRuleRepository
 from logistics.services.intake import apply_event
+from .vehicles import _user_company_id
 
 logger = logging.getLogger('jarvis.logistics')
+
+# Most recent rows returned by the Sincronizare panel's event log.
+_SYNC_EVENTS_LIMIT = 50
+
+# Demo event code the "Simulează eveniment Dispo" button pushes through
+# the real apply_event() pipeline — the same trigger_code
+# services/rules.py's handle_transport_in_derulare already knows.
+_SIMULATE_EVENT_CODE = 'Transport in derulare'
 
 _INTAKE_SECRET_ENV = 'LOGISTICS_INTAKE_SECRET'
 _INTAKE_SECRET_HEADER = 'X-Intake-Secret'
@@ -174,4 +192,52 @@ def intake_mapping():
         return jsonify({'rules': rules}), 200
     except Exception as e:
         logger.error(f'Fetching active mapping rules failed: {e}', exc_info=True)
+        return jsonify({'error': 'Internal error'}), 500
+
+
+@logistics_bp.route('/api/logistics/intake/events', methods=['GET'])
+@login_required
+def list_intake_events():
+    """Recent intake event log for the caller's company — Setări →
+    Sincronizare panel's event log. Browser-facing (`@login_required`,
+    company from current_user), unlike every other route in this file."""
+    company_id = _user_company_id()
+    try:
+        events = IntakeEventRepository().list_recent(company_id, _SYNC_EVENTS_LIMIT)
+        return jsonify({'events': events}), 200
+    except Exception as e:
+        logger.error('Intake events list failed (company_id=%r): %s', company_id, e, exc_info=True)
+        return jsonify({'error': 'Internal error'}), 500
+
+
+@logistics_bp.route('/api/logistics/intake/simulate', methods=['POST'])
+@login_required
+def simulate_intake_event():
+    """Build a demo `Transport in derulare` event for the caller's own
+    company and run it through the REAL apply_event() pipeline — Setări →
+    Sincronizare's "Simulează eveniment Dispo" button. This is not a
+    stub/fake response: a simulated event creates a genuine vehicle +
+    Recepție task exactly like a real jarvis-alpha delivery would, and is
+    logged to logistics_intake_events like any other event.
+    """
+    company_id = _user_company_id()
+    order_ref = f'SIM-{uuid.uuid4().hex[:8].upper()}'
+    event = {
+        'order_ref': order_ref,
+        'code': _SIMULATE_EVENT_CODE,
+        'event_ts': int(time.time()),
+        'payload': {
+            'company_id': company_id,
+            'destinatie': 'Intern',
+        },
+    }
+    try:
+        outcome = apply_event(event)
+        return jsonify({'result': outcome, 'event': event}), 200
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except PermissionError as e:
+        return jsonify({'error': str(e)}), 403
+    except Exception as e:
+        logger.error('Intake simulate failed (company_id=%r): %s', company_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500

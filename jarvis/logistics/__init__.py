@@ -21,3 +21,8 @@ from .routes import vehicles  # noqa: F401, E402
 from .routes import tasks  # noqa: F401, E402
 from .routes import dashboard  # noqa: F401, E402
 from .routes import calendar  # noqa: F401, E402
+from .routes import rules  # noqa: F401, E402
+from .routes import locations  # noqa: F401, E402
+from .routes import checklists  # noqa: F401, E402
+from .routes import care_programs  # noqa: F401, E402
+from .routes import users  # noqa: F401, E402

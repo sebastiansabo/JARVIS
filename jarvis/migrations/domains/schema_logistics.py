@@ -167,6 +167,7 @@ def create_schema_logistics(conn, cursor):
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS logistics_mapping_rules (
             id SERIAL PRIMARY KEY,
+            name VARCHAR(120),
             trigger_code VARCHAR(100) NOT NULL,
             actions JSONB NOT NULL DEFAULT '{}',
             rev INTEGER NOT NULL DEFAULT 1,
@@ -178,6 +179,10 @@ def create_schema_logistics(conn, cursor):
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+    # `name` (human-readable label, e.g. "Transport către parc") was added
+    # after the table's first release on this branch -- idempotent ALTER
+    # so an already-created table (local/staging) picks it up too.
+    cursor.execute('ALTER TABLE logistics_mapping_rules ADD COLUMN IF NOT EXISTS name VARCHAR(120)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lmr_trigger ON logistics_mapping_rules(trigger_code)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lmr_active ON logistics_mapping_rules(is_active, mode)')
 
