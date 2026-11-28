@@ -19,3 +19,4 @@ logistics_bp = Blueprint('logistics', __name__)
 from .routes import intake  # noqa: F401, E402
 from .routes import vehicles  # noqa: F401, E402
 from .routes import tasks  # noqa: F401, E402
+from .routes import dashboard  # noqa: F401, E402

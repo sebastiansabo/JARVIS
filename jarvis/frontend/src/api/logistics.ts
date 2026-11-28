@@ -103,6 +103,37 @@ export interface MovedTask {
   [key: string]: unknown
 }
 
+// ── Azi dashboard (GET /api/logistics/today) ────────────────────────────
+// Mirrors jarvis/logistics/repositories/dashboard_repository.py::today's
+// return dict exactly -- see that module's docstring for field semantics
+// (today-filter, company-scoping, etc).
+
+// Same 9-field card shape as KanbanCard, plus `status` -- the Azi dashboard
+// mixes multiple statuses into one list (agenda/activitati_azi), unlike the
+// board's per-column grouping, so status must travel with each card.
+export interface DashboardTaskCard {
+  id: number
+  title: string
+  type: string
+  status: KanbanBoardStatus
+  vehicle_model: string | null
+  order_ref: string
+  location_name: string | null
+  position_code: string | null
+  assignee: string | null
+  due_at: string | null
+}
+
+export interface DashboardSnapshot {
+  activitati_azi: DashboardTaskCard[]
+  masini_in_custodie: number
+  programari_azi: number
+  blocaje: number
+  situatia_parcului: Record<string, number>
+  agenda: DashboardTaskCard[]
+  activitate_in_lucru: DashboardTaskCard | null
+}
+
 export const logisticsApi = {
   // company_id is never sent from the client -- the backend resolves the
   // acting company from current_user (see jarvis/logistics/routes/vehicles.py).
@@ -133,4 +164,8 @@ export const logisticsApi = {
   // for any to_status other than 'Blocat'.
   moveTask: (id: number, to_status: KanbanBoardStatus, ctx: MoveTaskContext = {}) =>
     api.post<{ task: MovedTask }>(`/api/logistics/tasks/${id}/move`, { to_status, ...ctx }),
+
+  // See jarvis/logistics/routes/dashboard.py -- company_id is never sent
+  // from the client, same note as listVehicles/getBoard above.
+  getToday: () => api.get<DashboardSnapshot>('/api/logistics/today'),
 }

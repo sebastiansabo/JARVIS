@@ -1,0 +1,110 @@
+"""Dashboard Repository — Data access for the Azi (today) landing-page
+aggregate (§4.3 of docs/superpowers/specs/2026-11-27-jarvis-parc-design.md).
+
+Mirrors TaskRepository.get_board()'s join style (tasks -> vehicles ->
+locations/positions) and BaseRepository usage. A handful of fixed queries
+per call (never per-row) — no N+1.
+"""
+from datetime import date
+from typing import Any, Dict, Optional
+
+from core.base_repository import BaseRepository
+
+# Task type that represents a scheduled appointment (the "Programări azi"
+# stat card).
+_PROGRAMARE = 'Programare'
+_BLOCAT = 'Blocat'
+_IN_LUCRU = 'În lucru'
+
+# Card shape shared by activitati_azi/agenda and activitate_in_lucru —
+# mirrors TaskRepository.get_board()'s 9-key card, plus `status` (the Azi
+# dashboard mixes multiple statuses into one list, unlike the board's
+# per-column grouping, so status must travel with each card).
+_TASK_CARD_SELECT = '''
+    SELECT
+        t.id, t.action AS title, t.type, t.status,
+        v.model AS vehicle_model, v.order_ref,
+        l.name AS location_name, p.code AS position_code,
+        t.assignee, t.due_at
+    FROM logistics_tasks t
+    JOIN logistics_vehicles v ON t.vehicle_id = v.id
+    LEFT JOIN logistics_locations l ON v.location_id = l.id
+    LEFT JOIN logistics_positions p ON v.position_id = p.id
+'''
+
+
+class DashboardRepository(BaseRepository):
+    """Data access for the Azi (today) landing-dashboard aggregate."""
+
+    def today(self, company_id: int, today_date: date) -> Dict[str, Any]:
+        """One snapshot of "today" for the Azi dashboard.
+
+        Returns a dict with:
+          activitati_azi     — today's tasks (due_at::date == today_date),
+                                joined to vehicle model/order_ref
+          masini_in_custodie — count of vehicles for the company
+          programari_azi     — count of today's `Programare`-type tasks
+          blocaje            — count of `Blocat` tasks for the company (not
+                                date-scoped — a blockage doesn't stop
+                                mattering at midnight)
+          situatia_parcului  — {etapa_parc: count} over the company's vehicles
+          agenda              — same list as activitati_azi, ordered by due_at
+          activitate_in_lucru — the first `În lucru` task (oldest first,
+                                 mirrors get_open_reception_task's ordering),
+                                 or None if there isn't one
+
+        Everything is scoped to `company_id`. The today-filter runs in SQL
+        (`t.due_at::date = %s`) — dict_from_row serializes due_at to an ISO
+        string, which can't be date-compared correctly in Python.
+        """
+        today_tasks = self.query_all(
+            f'''{_TASK_CARD_SELECT}
+            WHERE t.company_id = %s AND t.due_at::date = %s
+            ORDER BY t.due_at ASC, t.id ASC
+            ''',
+            (company_id, today_date),
+        )
+
+        programari_azi = sum(1 for task in today_tasks if task['type'] == _PROGRAMARE)
+
+        masini_row = self.query_one(
+            'SELECT COUNT(*) AS cnt FROM logistics_vehicles WHERE company_id = %s',
+            (company_id,),
+        )
+        masini_in_custodie = masini_row['cnt'] if masini_row else 0
+
+        blocaje_row = self.query_one(
+            'SELECT COUNT(*) AS cnt FROM logistics_tasks WHERE company_id = %s AND status = %s',
+            (company_id, _BLOCAT),
+        )
+        blocaje = blocaje_row['cnt'] if blocaje_row else 0
+
+        etapa_rows = self.query_all(
+            '''
+            SELECT etapa_parc, COUNT(*) AS cnt
+            FROM logistics_vehicles
+            WHERE company_id = %s
+            GROUP BY etapa_parc
+            ''',
+            (company_id,),
+        )
+        situatia_parcului = {row['etapa_parc']: row['cnt'] for row in etapa_rows}
+
+        activitate_in_lucru: Optional[Dict[str, Any]] = self.query_one(
+            f'''{_TASK_CARD_SELECT}
+            WHERE t.company_id = %s AND t.status = %s
+            ORDER BY t.created_at ASC, t.id ASC
+            LIMIT 1
+            ''',
+            (company_id, _IN_LUCRU),
+        )
+
+        return {
+            'activitati_azi': today_tasks,
+            'masini_in_custodie': masini_in_custodie,
+            'programari_azi': programari_azi,
+            'blocaje': blocaje,
+            'situatia_parcului': situatia_parcului,
+            'agenda': today_tasks,
+            'activitate_in_lucru': activitate_in_lucru,
+        }
