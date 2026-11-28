@@ -177,6 +177,161 @@ export interface CreatedTask {
   [key: string]: unknown
 }
 
+// ── Setări → Reguli Dispo (mapping rules CRUD) ──────────────────────────
+// Mirrors jarvis/logistics/repositories/mapping_rule_repository.py's row
+// shape (logistics_mapping_rules) -- the tenant-scoped rule list the
+// Setări → Reguli Dispo tab edits (GET/POST /api/logistics/rules,
+// PUT/DELETE /api/logistics/rules/:id, see jarvis/logistics/routes/
+// rules.py). The first GET for a company with no rules yet seeds the two
+// defaults ("Transport către parc" / "Actualizare ETA") before returning.
+export type MappingRuleMode = 'Simulare' | 'Activ'
+
+export interface MappingRule {
+  id: number
+  company_id: number
+  name: string | null
+  trigger_code: string
+  actions: Record<string, unknown>
+  rev: number
+  mode: MappingRuleMode
+  is_active: boolean
+  created_by: number | null
+  created_at: string
+  updated_at: string
+}
+
+// Body for both create (trigger_code required server-side) and update
+// (every field optional -- a patch only touches what's present).
+export interface MappingRulePayload {
+  name?: string
+  trigger_code?: string
+  actions?: Record<string, unknown>
+  rev?: number
+  mode?: MappingRuleMode
+  is_active?: boolean
+}
+
+// ── Setări → Locații (locations + nested positions CRUD) ───────────────
+// Mirrors jarvis/logistics/repositories/location_repository.py's two row
+// shapes (logistics_locations / logistics_positions) -- routes/
+// locations.py's `_serialize_locations` nests `positions` onto each
+// location for the list response. The first GET for a company with no
+// locations yet seeds the three default yards + bays.
+export interface LogisticsPosition {
+  id: number
+  location_id: number
+  code: string
+  company_id: number
+  is_active: boolean
+  created_at: string
+}
+
+export interface LogisticsLocation {
+  id: number
+  name: string
+  code: string
+  company_id: number
+  is_active: boolean
+  created_at: string
+  positions: LogisticsPosition[]
+}
+
+export interface LocationPayload {
+  name?: string
+  code?: string
+  is_active?: boolean
+}
+
+// ── Setări → Utilizatori (read-only) ────────────────────────────────────
+// Mirrors jarvis/logistics/repositories/user_repository.py::
+// LogisticsUserRepository.list_by_company's row shape (GET /api/logistics/
+// users, see jarvis/logistics/routes/users.py) -- never carries
+// password_hash; logistics never mutates the shared `users` table.
+export interface LogisticsUserRow {
+  id: number
+  name: string
+  email: string
+  phone: string | null
+  is_active: boolean
+  role: string | null
+}
+
+// ── Setări → Checklisturi (one checklist per destinație) ────────────────
+// Mirrors jarvis/logistics/repositories/checklist_repository.py's row
+// shape (logistics_checklists) -- `destinatie` is the fixed 4-value enum
+// per the design spec, `items` an ordered list of {label, done}. The
+// first GET for a company with no checklists yet seeds the four
+// destinație defaults.
+export type ChecklistDestinatie = 'Intern' | 'AAP' | 'Export' | 'Expunere'
+
+export interface ChecklistItem {
+  label: string
+  done: boolean
+}
+
+export interface LogisticsChecklist {
+  id: number
+  company_id: number
+  destinatie: ChecklistDestinatie
+  items: ChecklistItem[]
+  created_at: string
+  updated_at: string
+}
+
+// ── Setări → Îngrijire (care programs CRUD) ─────────────────────────────
+// Mirrors jarvis/logistics/repositories/care_program_repository.py's row
+// shape (logistics_care_programs). The first GET for a company with no
+// programs yet seeds the two defaults (Verificare baterie 12 V /
+// Verificare încărcare tracțiune, both `approval_state: 'Așteaptă
+// aprobare'`).
+export interface CareProgram {
+  id: number
+  company_id: number
+  name: string
+  interval_days: number | null
+  unit: string | null
+  requires_measured_result: boolean
+  approval_state: string
+  is_active: boolean
+  created_at: string
+}
+
+export interface CareProgramPayload {
+  name?: string
+  interval_days?: number
+  unit?: string
+  requires_measured_result?: boolean
+  approval_state?: string
+  is_active?: boolean
+}
+
+// ── Setări → Sincronizare (intake event log + "Simulează" demo) ─────────
+// Mirrors jarvis/logistics/repositories/intake_event_repository.py's row
+// shape (logistics_intake_events) -- the Setări → Sincronizare panel's
+// "Jurnal de actualizări" log. `GET /api/logistics/intake/events` and
+// `POST /api/logistics/intake/simulate` (jarvis/logistics/routes/
+// intake.py) are the browser-facing, `@login_required` pair added for
+// this panel -- NOT the shared-secret jarvis-alpha feed surface the rest
+// of that module exposes (`POST /api/logistics/intake/events` and
+// `GET /api/logistics/intake/mapping` stay server-to-server-only, so the
+// Sincronizare card only ever displays their paths as text, never calls
+// them from the browser).
+export interface IntakeEvent {
+  id: number
+  order_ref: string
+  code: string
+  payload: Record<string, unknown>
+  event_ts: number
+  received_at: string
+  result: string | null
+  company_id: number | null
+}
+
+export interface SimulateIntakeResult {
+  result: Record<string, unknown>
+  event: Record<string, unknown>
+}
+
 export const logisticsApi = {
   // company_id is never sent from the client -- the backend resolves the
   // acting company from current_user (see jarvis/logistics/routes/vehicles.py).
@@ -226,4 +381,53 @@ export const logisticsApi = {
   // 403s if vehicle_id doesn't belong to the caller's own company.
   createTask: (payload: CreateTaskPayload) =>
     api.post<{ task: CreatedTask }>('/api/logistics/tasks', payload),
+
+  // See jarvis/logistics/routes/rules.py -- company-scoped (current_user),
+  // same note as listVehicles/getBoard above.
+  listRules: () => api.get<{ rules: MappingRule[] }>('/api/logistics/rules'),
+  createRule: (payload: MappingRulePayload) =>
+    api.post<{ rule: MappingRule }>('/api/logistics/rules', payload),
+  updateRule: (id: number, payload: MappingRulePayload) =>
+    api.put<{ rule: MappingRule }>(`/api/logistics/rules/${id}`, payload),
+  deleteRule: (id: number) =>
+    api.delete<{ result: string }>(`/api/logistics/rules/${id}`),
+
+  // See jarvis/logistics/routes/locations.py -- company-scoped.
+  listLocations: () => api.get<{ locations: LogisticsLocation[] }>('/api/logistics/locations'),
+  createLocation: (payload: LocationPayload) =>
+    api.post<{ location: LogisticsLocation }>('/api/logistics/locations', payload),
+  updateLocation: (id: number, payload: LocationPayload) =>
+    api.put<{ location: LogisticsLocation }>(`/api/logistics/locations/${id}`, payload),
+  deleteLocation: (id: number) =>
+    api.delete<{ result: string }>(`/api/logistics/locations/${id}`),
+  createPosition: (locationId: number, code: string) =>
+    api.post<{ position: LogisticsPosition }>(`/api/logistics/locations/${locationId}/positions`, { code }),
+  deletePosition: (locationId: number, positionId: number) =>
+    api.delete<{ result: string }>(`/api/logistics/locations/${locationId}/positions`, { position_id: positionId }),
+
+  // See jarvis/logistics/routes/users.py -- read-only, company-scoped.
+  listUsers: () => api.get<{ users: LogisticsUserRow[] }>('/api/logistics/users'),
+
+  // See jarvis/logistics/routes/checklists.py -- company-scoped. `PUT` is
+  // an idempotent upsert (full items[] replace, keyed on destinatie).
+  listChecklists: () => api.get<{ checklists: LogisticsChecklist[] }>('/api/logistics/checklists'),
+  updateChecklist: (destinatie: ChecklistDestinatie, items: ChecklistItem[]) =>
+    api.put<{ checklist: LogisticsChecklist }>(`/api/logistics/checklists/${destinatie}`, { items }),
+
+  // See jarvis/logistics/routes/care_programs.py -- company-scoped.
+  listCarePrograms: () => api.get<{ care_programs: CareProgram[] }>('/api/logistics/care-programs'),
+  createCareProgram: (payload: CareProgramPayload) =>
+    api.post<{ care_program: CareProgram }>('/api/logistics/care-programs', payload),
+  updateCareProgram: (id: number, payload: CareProgramPayload) =>
+    api.put<{ care_program: CareProgram }>(`/api/logistics/care-programs/${id}`, payload),
+  deleteCareProgram: (id: number) =>
+    api.delete<{ result: string }>(`/api/logistics/care-programs/${id}`),
+
+  // See jarvis/logistics/routes/intake.py -- the browser-facing
+  // (`@login_required`) pair, company-scoped via current_user.
+  // `simulateIntakeEvent` drives the "Simulează eveniment Dispo" button
+  // through the REAL apply_event() pipeline (not a fake) -- it creates a
+  // genuine vehicle + Recepție task and logs a real event row.
+  listIntakeEvents: () => api.get<{ events: IntakeEvent[] }>('/api/logistics/intake/events'),
+  simulateIntakeEvent: () => api.post<SimulateIntakeResult>('/api/logistics/intake/simulate'),
 }
