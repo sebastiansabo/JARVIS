@@ -12,7 +12,7 @@ import { Setari } from './Setari'
 export type ParcTab = 'azi' | 'status' | 'parc' | 'calendar' | 'setari'
 
 export const TAB_PARAM = 'tab'
-const DEFAULT_TAB: ParcTab = 'azi'
+const DEFAULT_TAB: ParcTab = 'parc'
 
 const TAB_CONFIG: { value: ParcTab; label: string; icon: typeof Sun }[] = [
   { value: 'azi', label: 'Azi', icon: Sun },
