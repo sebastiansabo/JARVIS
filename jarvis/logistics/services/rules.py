@@ -29,7 +29,11 @@ _ETAPA_IN_TRANZIT = 'În tranzit'
 _HISTORY_CREATED = 'created'
 _HISTORY_ETA_UPDATED = 'eta_updated'
 _HISTORY_ETA_NO_OPEN_TASK = 'eta_no_open_task'
+_HISTORY_INTAKE_BACKFILL = 'intake_backfill'
 _INTAKE_ACTOR = 'intake:jarvis-alpha'
+# import_centralizator.py's "no real order number yet" placeholder for a
+# missing model -- backfill treats it the same as NULL.
+_MODEL_PLACEHOLDER = '—'
 
 
 @dataclass
@@ -65,9 +69,14 @@ def _apply_confirmed_guard(vehicle: Dict[str, Any], patch: Dict[str, Any]) -> Di
 
 
 def _create_vehicle_with_reception_task(ctx: RuleContext) -> Dict[str, Any]:
-    """Create a new vehicle (etapa_parc='În tranzit', destinatie from
-    payload) plus its first Recepție task (due_at from payload['eta']), and
-    record the `created` history entry.
+    """Create a new vehicle (etapa_parc='În tranzit', destinatie/vin/model/
+    plate from payload) plus its first Recepție task (due_at from
+    payload['eta']), and record the `created` history entry.
+
+    vin/model/plate are mapped straight through from the payload (when
+    present) so a push that already carries identity doesn't need a second
+    event to fill it in — the backfill path (`handle_transport_in_derulare`)
+    only has work to do for a push that arrives in SEPARATE pieces.
 
     Shared by `handle_transport_in_derulare` (every new order) and
     `handle_eta_actualizat`'s first-seen upsert — an `ETA actualizat` event
@@ -80,12 +89,16 @@ def _create_vehicle_with_reception_task(ctx: RuleContext) -> Dict[str, Any]:
     moves.py's `_confirm_reception`), so a mid-write failure rolls back all
     of them. Without this, a crash right after the vehicle commits would
     leave a vehicle with NO Recepție card; on retry,
-    `handle_transport_in_derulare`'s `if existing: return 'duplicate'` guard
-    would then permanently prevent the card from ever being created — a
-    vehicle stranded with no card and no way to get one.
+    `handle_transport_in_derulare`'s backfill match on order_ref/vin would
+    then find the vehicle and treat it as an upsert instead of ever
+    re-running this create -- the card would never get a second chance to
+    be created.
     """
     vehicle_data = {
         'order_ref': ctx.order_ref,
+        'vin': ctx.payload.get('vin'),
+        'model': ctx.payload.get('model'),
+        'plate': ctx.payload.get('plate'),
         'etapa_parc': _ETAPA_IN_TRANZIT,
         'destinatie': ctx.payload.get('destinatie'),
         'company_id': ctx.company_id,
@@ -115,18 +128,121 @@ def _create_vehicle_with_reception_task(ctx: RuleContext) -> Dict[str, Any]:
     return {'result': 'created', 'vehicle_id': vehicle['id'], 'task_id': task['id']}
 
 
-def handle_transport_in_derulare(ctx: RuleContext) -> Dict[str, Any]:
-    """`Transport in derulare` — a new order entering the yard: create the
-    vehicle (etapa_parc='În tranzit', destinatie from payload) plus one
-    Recepție task. Idempotent by order_ref: if a vehicle for this order
-    already exists (a repeat delivery of the same event), this is a
-    duplicate — no second vehicle, no second task.
+def _is_vin_fallback_order_ref(vehicle: Dict[str, Any]) -> bool:
+    """True when `vehicle['order_ref']` is a VIN-fallback placeholder — the
+    vehicle was seeded with no real order number, so order_ref was set equal
+    to vin instead of a real "AW-####" number (see
+    import_centralizator.py's `order = vin if vin else ...` seed
+    convention). The real order number arriving later via jarvis-alpha is
+    allowed to backfill it; a vehicle with a genuine order_ref never is."""
+    vin = vehicle.get('vin')
+    return bool(vin) and vehicle.get('order_ref') == vin
+
+
+def _compute_backfill_patch(ctx: RuleContext, existing: Dict[str, Any]) -> Dict[str, Any]:
+    """The subset of `ctx.payload` that fills a field on `existing` which is
+    currently MISSING/weaker — never overwrites a field that already holds
+    a real value (that's a human correction, not something an intake resend
+    should ever do).
+
+    Pure: doesn't apply the confirmed-fields guard or the order_ref UNIQUE
+    pre-check — both are the caller's job, so this stays a plain read of
+    the two dicts with no DB access.
     """
-    existing = ctx.vehicle_repo.get_vehicle_by_order_ref(ctx.order_ref)
-    if existing:
+    payload = ctx.payload
+    event_vin = payload.get('vin')
+    patch: Dict[str, Any] = {}
+
+    # VIN-fallback order_ref -> backfill with the real order number once a
+    # push for the SAME car (matched by vin, since order_ref itself didn't
+    # match) brings one. Guarded on the incoming order_ref actually being
+    # different from both the current placeholder and the vin itself, so a
+    # resend of the same placeholder-order push is never mistaken for a
+    # real backfill.
+    if (_is_vin_fallback_order_ref(existing)
+            and ctx.order_ref != existing.get('order_ref')
+            and ctx.order_ref != event_vin):
+        patch['order_ref'] = ctx.order_ref
+
+    if not existing.get('vin') and event_vin:
+        patch['vin'] = event_vin
+
+    model = payload.get('model')
+    if model and existing.get('model') in (None, _MODEL_PLACEHOLDER):
+        patch['model'] = model
+
+    plate = payload.get('plate')
+    if plate and not existing.get('plate'):
+        patch['plate'] = plate
+
+    return patch
+
+
+def _backfill_existing_vehicle(ctx: RuleContext, existing: Dict[str, Any]) -> Dict[str, Any]:
+    """Apply a `Transport in derulare` push to a vehicle that already
+    exists (matched by order_ref or vin): fill whatever identity/fields are
+    still missing, touch nothing else, and record the patch as an
+    `intake_backfill` history row. An empty patch — a true resend of an
+    already-complete event, or one where every candidate field is
+    human-confirmed — is a `duplicate` no-op: no write, no history row.
+    """
+    candidate_patch = _compute_backfill_patch(ctx, existing)
+
+    # UNIQUE-constraint pre-check, not a caught IntegrityError: checking
+    # first lets the vehicle UPDATE + history INSERT below share ONE
+    # execute_many() transaction without a SAVEPOINT -- an IntegrityError
+    # caught mid-transaction on a shared cursor would otherwise poison the
+    # rest of that transaction (Postgres requires a ROLLBACK, not just a
+    # caught exception, once one statement has errored). A global lookup
+    # (no company_id) because order_ref's UNIQUE constraint is global, not
+    # per-tenant -- the same check scoped by company would miss a
+    # conflicting row that lives in a different company.
+    if 'order_ref' in candidate_patch:
+        conflicting = ctx.vehicle_repo.get_vehicle_by_order_ref(candidate_patch['order_ref'])
+        if conflicting and conflicting['id'] != existing['id']:
+            candidate_patch = {k: v for k, v in candidate_patch.items() if k != 'order_ref'}
+
+    patch = _apply_confirmed_guard(existing, candidate_patch)
+
+    if not patch:
         return {'result': 'duplicate', 'vehicle_id': existing['id']}
 
-    return _create_vehicle_with_reception_task(ctx)
+    old_snapshot = {field: existing.get(field) for field in patch}
+
+    def _work(cursor):
+        ctx.vehicle_repo.update_vehicle(existing['id'], patch, cursor=cursor)
+        ctx.history_repo.record_history(
+            existing['id'], _HISTORY_INTAKE_BACKFILL, old_snapshot, patch,
+            actor=_INTAKE_ACTOR, company_id=ctx.company_id, cursor=cursor,
+        )
+
+    ctx.vehicle_repo.execute_many(_work)
+
+    return {'result': 'updated', 'vehicle_id': existing['id']}
+
+
+def handle_transport_in_derulare(ctx: RuleContext) -> Dict[str, Any]:
+    """`Transport in derulare` — a new order entering the yard, OR a push
+    that completes/backfills a vehicle jarvis already has a row for.
+
+    Matched by order_ref first, then by vin
+    (`get_vehicle_by_order_ref_or_vin`) so a push can complete a vehicle
+    that was seeded without its real order number yet (e.g. the
+    Centralizator import's vin-as-order_ref placeholder). No match ->
+    create the vehicle + its first Recepție task. A match -> backfill
+    whatever identity/fields are still missing (never overwrite a field
+    that already holds a real value, never touch a confirmed_fields
+    column); an event that adds nothing new on top of what's already there
+    is a true `duplicate` no-op -- same idempotency contract as before, now
+    just reached via an empty patch instead of "any existing row at all".
+    """
+    existing = ctx.vehicle_repo.get_vehicle_by_order_ref_or_vin(
+        ctx.order_ref, ctx.payload.get('vin'), ctx.company_id,
+    )
+    if existing is None:
+        return _create_vehicle_with_reception_task(ctx)
+
+    return _backfill_existing_vehicle(ctx, existing)
 
 
 def handle_eta_actualizat(ctx: RuleContext) -> Dict[str, Any]:

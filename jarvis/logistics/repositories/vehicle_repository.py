@@ -76,6 +76,42 @@ class LogisticsVehicleRepository(BaseRepository):
             (order_ref,),
         )
 
+    def get_vehicle_by_order_ref_or_vin(self, order_ref: str, vin: Optional[str],
+                                         company_id: int = None) -> Optional[Dict[str, Any]]:
+        """Lookup a vehicle by order_ref (the primary intake dedup key)
+        first; if that misses, fall back to a non-null vin match. Lets a
+        jarvis-alpha push complete/backfill a vehicle that was seeded under
+        a VIN-fallback order_ref -- e.g. import_centralizator.py's
+        `order = vin if vin else ...` placeholder, used when a car arrives
+        with no real order number yet -- once the real order number shows
+        up in a later push for the same VIN. Returns None if neither
+        matches.
+
+        Both lookups are scoped by company_id when given (same
+        safety-filter convention as get_vehicle_by_order_ref: order_ref is
+        globally UNIQUE so company_id is never a disambiguating key, just a
+        tenant guard). vin has no UNIQUE constraint (see VEHICLE_FIELDS'
+        schema note), so a tie among several vehicles sharing one vin
+        resolves to the lowest id for determinism.
+        """
+        by_order_ref = self.get_vehicle_by_order_ref(order_ref, company_id)
+        if by_order_ref is not None:
+            return by_order_ref
+
+        if not vin:
+            return None
+
+        if company_id is not None:
+            return self.query_one(
+                'SELECT * FROM logistics_vehicles WHERE vin = %s AND company_id = %s '
+                'ORDER BY id ASC LIMIT 1',
+                (vin, company_id),
+            )
+        return self.query_one(
+            'SELECT * FROM logistics_vehicles WHERE vin = %s ORDER BY id ASC LIMIT 1',
+            (vin,),
+        )
+
     def get_vehicle_by_id(self, vehicle_id: int) -> Optional[Dict[str, Any]]:
         """Full vehicle record by id."""
         return self.query_one('SELECT * FROM logistics_vehicles WHERE id = %s', (vehicle_id,))
