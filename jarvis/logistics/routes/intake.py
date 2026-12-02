@@ -32,7 +32,7 @@ from logistics import logistics_bp
 from logistics.repositories.intake_event_repository import IntakeEventRepository
 from logistics.repositories.mapping_rule_repository import MappingRuleRepository
 from logistics.services.intake import apply_event
-from .vehicles import _user_company_id
+from .vehicles import _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -197,10 +197,14 @@ def intake_mapping():
 
 @logistics_bp.route('/api/logistics/intake/events', methods=['GET'])
 @login_required
+@logistics_required
 def list_intake_events():
     """Recent intake event log for the caller's company — Setări →
-    Sincronizare panel's event log. Browser-facing (`@login_required`,
-    company from current_user), unlike every other route in this file."""
+    Sincronizare panel's event log. Browser-facing (`@login_required` +
+    `@logistics_required`, company from current_user), unlike the
+    shared-secret jarvis-alpha feed routes above (the POST on this same
+    `/intake/events` path, and GET /intake/mapping), which must stay
+    ungated so jarvis-alpha can call them server-to-server."""
     company_id = _user_company_id()
     try:
         events = IntakeEventRepository().list_recent(company_id, _SYNC_EVENTS_LIMIT)
@@ -212,6 +216,7 @@ def list_intake_events():
 
 @logistics_bp.route('/api/logistics/intake/simulate', methods=['POST'])
 @login_required
+@logistics_required
 def simulate_intake_event():
     """Build a demo `Transport in derulare` event for the caller's own
     company and run it through the REAL apply_event() pipeline — Setări →

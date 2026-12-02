@@ -106,25 +106,47 @@ def test_today_allowed_with_logistics_flag(app, monkeypatch, require_real_db):
     assert r.status_code == 200
 
 
-# ── intake.py: untouched by this change ─────────────────────────────────
+# ── intake.py: the two BROWSER-facing routes are gated; the two
+# shared-secret jarvis-alpha routes are NOT ───────────────────────────────
+#
+# `/api/logistics/intake/events` carries BOTH a gated browser GET (the
+# Sincronizare event-log panel) and an UNGATED shared-secret POST (the
+# jarvis-alpha feed ingest) on the same path -- these tests pin that split
+# so a future refactor can't accidentally gate the feed (locking out
+# jarvis-alpha) or ungate the browser log.
 
-def test_intake_events_list_unaffected_by_logistics_flag(app, monkeypatch, require_real_db):
-    """GET /api/logistics/intake/events is browser-facing (@login_required)
-    but was deliberately NOT given the new gate (it's the Setări →
-    Sincronizare event log, out of scope per the task). A caller lacking
-    can_access_logistics must still get 200 -- proving the gate did not
-    silently spread onto this route."""
+def test_intake_events_list_denied_without_logistics_flag(app, monkeypatch, require_real_db):
+    """GET /api/logistics/intake/events (Sincronizare event-log panel) is
+    browser-facing -> now gated. A caller lacking can_access_logistics must
+    get 403."""
     client = _client_as(app, monkeypatch, TEST_COMPANY_ID, can_access_logistics=False)
+    r = client.get('/api/logistics/intake/events')
+    assert r.status_code == 403
+
+
+def test_intake_events_list_allowed_with_logistics_flag(app, monkeypatch, require_real_db):
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID, can_access_logistics=True)
     r = client.get('/api/logistics/intake/events')
     assert r.status_code == 200
 
 
+def test_intake_simulate_denied_without_logistics_flag(app, monkeypatch, require_real_db):
+    """POST /api/logistics/intake/simulate ("Simulează eveniment" button) is
+    browser-facing -> now gated. A caller lacking can_access_logistics must
+    get 403, and (since the gate runs before apply_event) no vehicle is
+    created."""
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID, can_access_logistics=False)
+    r = client.post('/api/logistics/intake/simulate')
+    assert r.status_code == 403
+
+
 def test_intake_shared_secret_post_unaffected_by_logistics_flag(app, monkeypatch, require_real_db):
-    """POST /api/logistics/intake/events (the real jarvis-alpha feed) never
-    reads current_user at all -- it's gated by a shared secret, not a
-    session. Confirms it stays reachable with NO login/permission state
-    whatsoever (no current_user monkeypatch here at all), using the
-    explicit dev/test auth bypass."""
+    """POST /api/logistics/intake/events (the real jarvis-alpha feed, SAME
+    path as the gated browser GET above) never reads current_user at all --
+    it's gated by a shared secret, not a session, and must stay reachable
+    regardless of can_access_logistics. Confirmed with NO login/permission
+    state whatsoever (no current_user monkeypatch here), using the explicit
+    dev/test auth bypass."""
     monkeypatch.setenv('LOGISTICS_INTAKE_ALLOW_UNAUTH', '1')
     monkeypatch.delenv('LOGISTICS_INTAKE_SECRET', raising=False)
 
@@ -149,6 +171,19 @@ def test_intake_shared_secret_post_unaffected_by_logistics_flag(app, monkeypatch
         assert r.status_code == 200
     finally:
         _delete_marker_rows()
+
+
+def test_intake_mapping_shared_secret_unaffected_by_logistics_flag(app, monkeypatch, require_real_db):
+    """GET /api/logistics/intake/mapping (the published mapping jarvis-alpha
+    reads) is the other shared-secret route -- also never reads current_user
+    and must stay reachable regardless of can_access_logistics. With the
+    dev/test bypass and a valid company_id it returns 200 (not 401/403)."""
+    monkeypatch.setenv('LOGISTICS_INTAKE_ALLOW_UNAUTH', '1')
+    monkeypatch.delenv('LOGISTICS_INTAKE_SECRET', raising=False)
+
+    client = app.test_client()
+    r = client.get('/api/logistics/intake/mapping', query_string={'company_id': TEST_COMPANY_ID})
+    assert r.status_code == 200
 
 
 # ── Backfill: can_access_logistics mirrors can_access_carpark ──────────
