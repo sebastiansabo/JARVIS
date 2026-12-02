@@ -181,10 +181,21 @@ def _compute_backfill_patch(ctx: RuleContext, existing: Dict[str, Any]) -> Dict[
 def _backfill_existing_vehicle(ctx: RuleContext, existing: Dict[str, Any]) -> Dict[str, Any]:
     """Apply a `Transport in derulare` push to a vehicle that already
     exists (matched by order_ref or vin): fill whatever identity/fields are
-    still missing, touch nothing else, and record the patch as an
-    `intake_backfill` history row. An empty patch — a true resend of an
-    already-complete event, or one where every candidate field is
-    human-confirmed — is a `duplicate` no-op: no write, no history row.
+    still missing, record that as an `intake_backfill` history row, and —
+    on EVERY matched event, backfill or not — advance the stale-guard
+    watermark `last_event_ts = ctx.event_ts`.
+
+    The watermark stamp is the non-optional half: intake.py's stale-event
+    guard only works if every applied event on an existing vehicle moves
+    `last_event_ts` forward (the create path and `handle_eta_actualizat`'s
+    update branch both already do this). A Centralizator-seeded vehicle
+    arrives with `last_event_ts` NULL; if this path backfilled its vin but
+    left `last_event_ts` NULL, the guard would stay permanently disabled
+    for that row and a later OUT-OF-ORDER `ETA actualizat` could wrongly
+    overwrite its Recepție due_at. So a true resend that adds no new
+    identity still does the minimal `update_vehicle` to stamp the
+    watermark — just with result `duplicate` (nothing was backfilled) and
+    no `intake_backfill` history row.
     """
     candidate_patch = _compute_backfill_patch(ctx, existing)
 
@@ -202,23 +213,40 @@ def _backfill_existing_vehicle(ctx: RuleContext, existing: Dict[str, Any]) -> Di
         if conflicting and conflicting['id'] != existing['id']:
             candidate_patch = {k: v for k, v in candidate_patch.items() if k != 'order_ref'}
 
-    patch = _apply_confirmed_guard(existing, candidate_patch)
+    backfill_patch = _apply_confirmed_guard(existing, candidate_patch)
 
-    if not patch:
+    # The actual DB patch = the backfill fields PLUS the stale-guard
+    # watermark. Watermark stamped only when event_ts is not None (same
+    # reasoning as handle_eta_actualizat: it's Optional, and writing NULL
+    # would erase the vehicle's existing guard value); routed through
+    # _apply_confirmed_guard too, matching that path (belt-and-suspenders
+    # — confirmed_fields never realistically contains last_event_ts).
+    db_patch = dict(backfill_patch)
+    if ctx.event_ts is not None:
+        db_patch.update(_apply_confirmed_guard(existing, {'last_event_ts': ctx.event_ts}))
+
+    if not db_patch:
+        # No identity to backfill AND no event_ts to stamp — genuinely
+        # nothing to do (e.g. an event with no event_ts resent on an
+        # already-complete vehicle).
         return {'result': 'duplicate', 'vehicle_id': existing['id']}
 
-    old_snapshot = {field: existing.get(field) for field in patch}
+    result = 'updated' if backfill_patch else 'duplicate'
+    old_snapshot = {field: existing.get(field) for field in backfill_patch}
 
     def _work(cursor):
-        ctx.vehicle_repo.update_vehicle(existing['id'], patch, cursor=cursor)
-        ctx.history_repo.record_history(
-            existing['id'], _HISTORY_INTAKE_BACKFILL, old_snapshot, patch,
-            actor=_INTAKE_ACTOR, company_id=ctx.company_id, cursor=cursor,
-        )
+        ctx.vehicle_repo.update_vehicle(existing['id'], db_patch, cursor=cursor)
+        # Only a real identity/field backfill earns an audit row; a
+        # watermark-only stamp on a true duplicate is silent.
+        if backfill_patch:
+            ctx.history_repo.record_history(
+                existing['id'], _HISTORY_INTAKE_BACKFILL, old_snapshot, backfill_patch,
+                actor=_INTAKE_ACTOR, company_id=ctx.company_id, cursor=cursor,
+            )
 
     ctx.vehicle_repo.execute_many(_work)
 
-    return {'result': 'updated', 'vehicle_id': existing['id']}
+    return {'result': result, 'vehicle_id': existing['id']}
 
 
 def handle_transport_in_derulare(ctx: RuleContext) -> Dict[str, Any]:

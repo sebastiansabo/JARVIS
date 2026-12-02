@@ -305,3 +305,89 @@ def test_stale_event_still_ignored(require_real_db, logistics_cleanup):
     unchanged = vehicle_repo.get_vehicle_by_id(seeded['id'])
     assert unchanged['vin'] is None
     assert unchanged['last_event_ts'] == 500
+
+
+def test_backfill_stamps_last_event_ts_reactivating_stale_guard(require_real_db, logistics_cleanup):
+    """Regression for the critical the review caught: a backfill must
+    advance `last_event_ts` so the stale-event guard in intake.py becomes
+    active for a Centralizator-seeded vehicle (which arrives with
+    `last_event_ts` NULL). Without the stamp the guard stays permanently
+    disabled for that row and a later OUT-OF-ORDER event would wrongly
+    apply."""
+    vehicle_repo = LogisticsVehicleRepository()
+
+    vin = 'WVWZZZ1KZSTALE001'
+    seeded = vehicle_repo.create_vehicle({
+        'order_ref': vin,  # VIN-fallback, Centralizator-style
+        'vin': vin,
+        'model': '—',
+        'destinatie': 'Intern',
+        'company_id': TEST_COMPANY_ID,
+    })
+    # Centralizator import never sets a watermark -> the guard is dormant.
+    assert seeded['last_event_ts'] is None
+
+    real_order_ref = 'AW-BF-08'
+    result = apply_event({
+        'order_ref': real_order_ref,
+        'code': 'Transport in derulare',
+        'event_ts': 1000,
+        'payload': {
+            'company_id': TEST_COMPANY_ID,
+            'destinatie': 'Intern',
+            'vin': vin,
+        },
+    })
+    assert result['result'] == 'updated'
+    assert result['vehicle_id'] == seeded['id']
+
+    after_backfill = vehicle_repo.get_vehicle_by_id(seeded['id'])
+    assert after_backfill['order_ref'] == real_order_ref  # backfilled
+    assert after_backfill['last_event_ts'] == 1000  # watermark stamped -> guard active
+
+    # A later OUT-OF-ORDER event is now caught by the re-activated guard,
+    # instead of slipping through onto a NULL-watermark row.
+    stale = apply_event({
+        'order_ref': real_order_ref,
+        'code': 'ETA actualizat',
+        'event_ts': 500,  # older than the 1000 just stamped
+        'payload': {
+            'company_id': TEST_COMPANY_ID,
+            'eta': '2026-12-09T09:00:00',
+        },
+    })
+    assert stale['result'] == 'ignored'
+
+    unchanged = vehicle_repo.get_vehicle_by_id(seeded['id'])
+    assert unchanged['last_event_ts'] == 1000  # never moved backwards
+    assert unchanged['order_ref'] == real_order_ref
+
+
+def test_true_duplicate_match_advances_last_event_ts(require_real_db, logistics_cleanup):
+    """A matched resend that backfills NOTHING is still `duplicate`, but
+    must advance the watermark so the stale guard keeps tracking the
+    latest event (not freeze at the first one)."""
+    vehicle_repo = LogisticsVehicleRepository()
+
+    order_ref = 'AW-BF-09'
+    event = {
+        'order_ref': order_ref,
+        'code': 'Transport in derulare',
+        'event_ts': 1000,
+        'payload': {
+            'company_id': TEST_COMPANY_ID,
+            'destinatie': 'Intern',
+            'vin': 'WVWZZZ1KZDUPADV01',
+            'model': 'Renault Clio',
+        },
+    }
+    created = apply_event(event)
+    assert created['result'] == 'created'
+    assert vehicle_repo.get_vehicle_by_id(created['vehicle_id'])['last_event_ts'] == 1000
+
+    # Newer resend, nothing new to backfill -> duplicate, watermark advances.
+    second = apply_event(dict(event, event_ts=2000))
+    assert second['result'] == 'duplicate'
+    assert second['vehicle_id'] == created['vehicle_id']
+
+    assert vehicle_repo.get_vehicle_by_id(created['vehicle_id'])['last_event_ts'] == 2000
