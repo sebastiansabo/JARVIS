@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { contractMatchesSearch } from './ComenziSearch.helpers'
 import { toast } from 'sonner'
 import {
   Plus, FileText, Loader2, ChevronRight, ChevronDown, Copy,
@@ -28,6 +29,7 @@ interface ContractSummary {
   supplier_name: string; customer_name: string; contract_date: string | null
   responsible: string | null; anexa_count: number; archived_anexa_count: number; notes: string | null
   total_value: number; invoiced_total: number
+  order_numbers?: string[]; vins?: string[]
   created_at: string | null
   archived: boolean; archive_after: string | null
 }
@@ -2471,10 +2473,7 @@ export default function ComenziTab({ companies, archived = false }: { companies:
     if (filterClient !== 'all' && c.customer_name !== filterClient) return false
     if (dateFrom && (!c.contract_date || c.contract_date < dateFrom)) return false
     if (dateTo && (!c.contract_date || c.contract_date > dateTo)) return false
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase()
-      if (!c.contract_ref.toLowerCase().includes(q) && !c.customer_name.toLowerCase().includes(q) && !c.supplier_name.toLowerCase().includes(q)) return false
-    }
+    if (!contractMatchesSearch(c, searchQuery)) return false
     return true
   })
 
@@ -2691,7 +2690,7 @@ export default function ComenziTab({ companies, archived = false }: { companies:
           <>
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2 flex-1 min-w-0">
-                <Input placeholder="Search..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="w-48" />
+                <Input placeholder="Caută comandă, VIN, client..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="w-48" />
                 <Select value={filterCompany} onValueChange={setFilterCompany}>
                   <SelectTrigger className="w-44"><SelectValue placeholder="Company" /></SelectTrigger>
                   <SelectContent>
