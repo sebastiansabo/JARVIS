@@ -76,8 +76,19 @@ def test_happy_path_envelope(client_ok, monkeypatch):
          "invoice_number": 9202036, "invoice_type": "INVOICE", "issued_date": date(2026, 9, 9),
          "total_amount_eur": Decimal("31828.00"), "total_amount_ron": Decimal("167170.20"),
          "currency": "EUR", "archived": False}])
+    monkeypatch.setattr(routes_facturare, "enrich_orders", lambda repo, sm, orders: {
+        "150019": {"car_value_eur": 31828.0, "advance_invoiced_eur": 3182.8,
+                   "remaining_to_invoice_eur": 28645.2, "car_status": "INVOICED",
+                   "next_step": ["STORNO", "FINAL"]}}, raising=False)
     body = client_ok.post(URL, json={"orders": ["150019", "999999"]}).get_json()
     assert body["success"] is True
-    assert body["results"][0]["invoice_number"] == "9202036"
-    assert body["results"][0]["documents"][0]["type"] == "INVOICE"
+    r = body["results"][0]
+    assert r["invoice_number"] == "9202036"
+    assert r["documents"][0]["type"] == "INVOICE"
+    # enrichment merged in
+    assert r["car_value_eur"] == 31828.0
+    assert r["advance_invoiced_eur"] == 3182.8
+    assert r["remaining_to_invoice_eur"] == 28645.2
+    assert r["car_status"] == "INVOICED"
+    assert r["next_step"] == ["STORNO", "FINAL"]
     assert body["not_found"] == ["999999"]
