@@ -21,7 +21,7 @@ from flask_login import login_required
 
 from logistics import logistics_bp
 from logistics.repositories.task_repository import TaskRepository
-from .vehicles import _user_company_id
+from .vehicles import _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -40,6 +40,7 @@ def _current_week_bounds(today: date = None):
 
 @logistics_bp.route('/api/logistics/calendar', methods=['GET'])
 @login_required
+@logistics_required
 def get_calendar():
     """Calendar appointments — tasks with a due_at day inside `[from, to]`
     for the caller's own company.

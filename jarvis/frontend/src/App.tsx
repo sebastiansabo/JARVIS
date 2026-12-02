@@ -294,12 +294,11 @@ export default function App() {
         {/* JARVIS Parc (logistics) -- nested under Service in the sidebar.
             One workspace page with a 5-tab layout (Azi/Status/Parc/Calendar/
             Setări, ?tab= in the URL; replaces the former separate
-            /app/logistics + /app/logistics/kanban pages). Open to all
-            authenticated users for now; proper role_permissions_v2
-            can_access_logistics wiring is Phase-2 (see spine plan
-            progress.md "spine perm" ruling). */}
-        <Route path="service/parc" element={<SuspensePage><ParcWorkspace /></SuspensePage>} />
-        <Route path="service/parc/:id" element={<SuspensePage><ParcVehicleDetail /></SuspensePage>} />
+            /app/logistics + /app/logistics/kanban pages). Requires
+            can_access_logistics, which defaults to the same value as
+            can_access_carpark for every role (see schema_logistics.py). */}
+        <Route path="service/parc" element={<Guard flag="can_access_logistics"><SuspensePage><ParcWorkspace /></SuspensePage></Guard>} />
+        <Route path="service/parc/:id" element={<Guard flag="can_access_logistics"><SuspensePage><ParcVehicleDetail /></SuspensePage></Guard>} />
 
         {/* Old logistics URLs -- redirect so stale links/bookmarks don't 404. */}
         <Route path="logistics" element={<Navigate to="/app/service/parc" replace />} />

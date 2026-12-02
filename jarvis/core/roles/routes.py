@@ -196,6 +196,7 @@ def api_set_single_permission_v2(permission_id, role_id):
         'settings':   'can_access_settings',
         'sales':      'can_access_crm',
         'carpark':    'can_access_carpark',
+        'logistics':  'can_access_logistics',
     }
     try:
         scope = data.get('scope')

@@ -1,13 +1,15 @@
 """Vehicle query routes — the browser-facing Parc register API.
 
 This is the logged-in-user UI surface (NOT jarvis-alpha's server-to-server
-intake feed in routes/intake.py) — gated by `@login_required`, with the
-acting company resolved from `current_user` rather than a shared secret.
+intake feed in routes/intake.py) — gated by `@login_required` +
+`@logistics_required` (can_access_logistics), with the acting company
+resolved from `current_user` rather than a shared secret.
 
 Phase-1 scope (see spine plan progress.md "spine perm" ruling): simple
 same-company read — `current_user.company_id` only, no cross-company acting
-switcher yet. Proper `role_permissions_v2` `can_access_logistics` wiring and
-any multi-company acting view are Phase-2 (Setări → Utilizatori).
+switcher yet. Any multi-company acting view is Phase-2 (Setări →
+Utilizatori). `can_access_logistics` (module-level gate) is wired; a more
+granular `role_permissions_v2` matrix for logistics is still Phase-2.
 
 No SQL here (per repo convention) — every query goes through
 `LogisticsVehicleRepository.list_vehicles`. Exception mapping mirrors
@@ -16,6 +18,7 @@ routes/intake.py's documented convention:
   anything else   -> 500 (logged)
 """
 import logging
+from functools import wraps
 
 from flask import request, jsonify
 from flask_login import login_required, current_user
@@ -40,8 +43,28 @@ def _user_company_id():
     return getattr(current_user, 'company_id', None)
 
 
+# ── Permission decorator ──
+# Mirrors carpark_required (carpark/routes/vehicles.py) EXACTLY. Applied
+# alongside @login_required on every browser-facing Parc route (vehicles,
+# board, today, calendar, rules, locations, checklists, care-programs,
+# users, tasks/move) -- NOT on the shared-secret jarvis-alpha intake feed
+# (routes/intake.py), which never reads current_user's permission flags.
+
+def logistics_required(f):
+    """Require can_access_logistics permission on the user's role."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not current_user.is_authenticated:
+            return jsonify({'success': False, 'error': 'Authentication required'}), 401
+        if not getattr(current_user, 'can_access_logistics', False):
+            return jsonify({'success': False, 'error': 'Logistics access denied'}), 403
+        return f(*args, **kwargs)
+    return decorated
+
+
 @logistics_bp.route('/api/logistics/vehicles', methods=['GET'])
 @login_required
+@logistics_required
 def list_vehicles():
     """Parc register — flat, filterable, sortable vehicle list.
 

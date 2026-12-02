@@ -70,6 +70,11 @@ class User(UserMixin):
         self.can_access_carpark_mobile = user_data.get('can_access_carpark_mobile', False)
         self.can_view_carpark_finance = user_data.get('can_view_carpark_finance', False)
 
+        # Logistics (JARVIS Parc) permissions -- defaults to the same value
+        # as can_access_carpark for every role (see schema_logistics.py's
+        # backfill); no independent Setări → Roluri control yet.
+        self.can_access_logistics = user_data.get('can_access_logistics', False)
+
         # Buyback permissions
         self.can_access_buyback = user_data.get('can_access_buyback', False)
 
@@ -96,6 +101,7 @@ class User(UserMixin):
             'carpark.edit': self.can_edit_carpark,
             'carpark.delete': self.can_delete_carpark,
             'carpark.finance': self.can_view_carpark_finance,
+            'logistics.access': self.can_access_logistics,
             'buyback.access': self.can_access_buyback,
         }
 

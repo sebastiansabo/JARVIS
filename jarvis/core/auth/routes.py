@@ -424,6 +424,11 @@ def api_current_user():
                 'can_access_chat':       _access('digest',     'can_access_digest'),
                 'can_access_field_sales': _access('field_sales', None),
                 'can_access_carpark':    _access('carpark',     'can_access_carpark'),
+                # Logistics (JARVIS Parc) -- no permissions_v2 module seeded
+                # yet, so this always falls back to the role column, which
+                # schema_logistics.py's backfill keeps mirrored to
+                # can_access_carpark (see models.py/schema_logistics.py).
+                'can_access_logistics':  _access('logistics',    'can_access_logistics'),
                 # Courtesy-car ("Mașini de curtoazie") Hub tile — its own matrix
                 # module. Its v2 grants are seeded to mirror each role's CarPark
                 # grant (see _seed_sidebar_permissions_v2), so no role loses the

@@ -21,7 +21,7 @@ from flask_login import login_required
 
 from logistics import logistics_bp
 from logistics.repositories.checklist_repository import ChecklistRepository
-from .vehicles import _user_company_id
+from .vehicles import _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -54,6 +54,7 @@ def _seed_default_checklists(company_id):
 
 @logistics_bp.route('/api/logistics/checklists', methods=['GET'])
 @login_required
+@logistics_required
 def list_checklists():
     """All checklists (one per destinație) for the caller's company,
     seeding the four defaults on first use (see module docstring)."""
@@ -70,6 +71,7 @@ def list_checklists():
 
 @logistics_bp.route('/api/logistics/checklists/<destinatie>', methods=['PUT'])
 @login_required
+@logistics_required
 def update_checklist(destinatie):
     """Set the full items[] for one destinatie's checklist (upsert —
     idempotent, never duplicates; see ChecklistRepository.

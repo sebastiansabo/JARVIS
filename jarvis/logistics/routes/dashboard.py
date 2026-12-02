@@ -21,7 +21,7 @@ from flask_login import login_required
 
 from logistics import logistics_bp
 from logistics.repositories.dashboard_repository import DashboardRepository
-from .vehicles import _user_company_id
+from .vehicles import _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -30,6 +30,7 @@ _dashboard_repo = DashboardRepository()
 
 @logistics_bp.route('/api/logistics/today', methods=['GET'])
 @login_required
+@logistics_required
 def get_today():
     """Azi dashboard aggregate — stat cards + agenda + situația parcului for
     the caller's own company (see _user_company_id), as of the server's

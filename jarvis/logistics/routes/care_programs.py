@@ -26,7 +26,7 @@ from flask_login import login_required
 
 from logistics import logistics_bp
 from logistics.repositories.care_program_repository import CareProgramRepository
-from .vehicles import _user_company_id
+from .vehicles import _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -49,6 +49,7 @@ def _seed_default_care_programs(company_id):
 
 @logistics_bp.route('/api/logistics/care-programs', methods=['GET'])
 @login_required
+@logistics_required
 def list_care_programs():
     """All care programs for the caller's company, seeding the two
     defaults on first use (see module docstring)."""
@@ -65,6 +66,7 @@ def list_care_programs():
 
 @logistics_bp.route('/api/logistics/care-programs', methods=['POST'])
 @login_required
+@logistics_required
 def create_care_program():
     """Create a care program under the caller's own company. Body: {name,
     interval_days?, unit?, requires_measured_result?, approval_state?,
@@ -88,6 +90,7 @@ def create_care_program():
 
 @logistics_bp.route('/api/logistics/care-programs/<int:program_id>', methods=['PUT'])
 @login_required
+@logistics_required
 def update_care_program(program_id):
     """Update a care program. Company-scoped: a program owned by another
     tenant 404s (CareProgramRepository.update() can't tell "not found"
@@ -113,6 +116,7 @@ def update_care_program(program_id):
 
 @logistics_bp.route('/api/logistics/care-programs/<int:program_id>', methods=['DELETE'])
 @login_required
+@logistics_required
 def delete_care_program(program_id):
     """Delete a care program. Company-scoped (see update_care_program's
     docstring)."""

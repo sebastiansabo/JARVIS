@@ -186,6 +186,10 @@ class _FakeUser:
         self.name = 'Test Calendar User'
         self.email = 'calendar@example.com'
         self.is_authenticated = True
+        # These tests exercise the calendar/create-task business logic, not
+        # the permission gate (that's test_permission_gate.py) -- grant
+        # access so the real route logic under test is actually reached.
+        self.can_access_logistics = True
 
 
 @pytest.fixture

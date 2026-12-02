@@ -28,7 +28,7 @@ from flask_login import login_required
 
 from logistics import logistics_bp
 from logistics.repositories.location_repository import LocationRepository, PositionRepository
-from .vehicles import _user_company_id
+from .vehicles import _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -81,6 +81,7 @@ def _serialize_locations(company_id):
 
 @logistics_bp.route('/api/logistics/locations', methods=['GET'])
 @login_required
+@logistics_required
 def list_locations():
     """All locations (with nested positions) for the caller's company,
     seeding the three defaults on first use (see module docstring)."""
@@ -96,6 +97,7 @@ def list_locations():
 
 @logistics_bp.route('/api/logistics/locations', methods=['POST'])
 @login_required
+@logistics_required
 def create_location():
     """Create a location under the caller's own company. Body: {name,
     code, is_active?}. `company_id` always comes from current_user."""
@@ -119,6 +121,7 @@ def create_location():
 
 @logistics_bp.route('/api/logistics/locations/<int:location_id>', methods=['PUT'])
 @login_required
+@logistics_required
 def update_location(location_id):
     """Update a location. Company-scoped: a location owned by another
     tenant 404s (LocationRepository.update_location() can't tell "not
@@ -145,6 +148,7 @@ def update_location(location_id):
 
 @logistics_bp.route('/api/logistics/locations/<int:location_id>', methods=['DELETE'])
 @login_required
+@logistics_required
 def delete_location(location_id):
     """Delete a location (cascades to its positions). Company-scoped (see
     update_location's docstring)."""
@@ -161,6 +165,7 @@ def delete_location(location_id):
 
 @logistics_bp.route('/api/logistics/locations/<int:location_id>/positions', methods=['POST'])
 @login_required
+@logistics_required
 def create_position(location_id):
     """Create a position (bay) under one of the caller's own locations.
     Body: {code, is_active?}.
@@ -199,6 +204,7 @@ def create_position(location_id):
 
 @logistics_bp.route('/api/logistics/locations/<int:location_id>/positions', methods=['DELETE'])
 @login_required
+@logistics_required
 def delete_position(location_id):
     """Delete one position under one of the caller's own locations. Body:
     {position_id}.

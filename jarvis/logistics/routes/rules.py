@@ -28,7 +28,7 @@ from flask_login import current_user, login_required
 
 from logistics import logistics_bp
 from logistics.repositories.mapping_rule_repository import MappingRuleRepository
-from .vehicles import _user_company_id
+from .vehicles import _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -65,6 +65,7 @@ def _seed_default_rules(company_id):
 
 @logistics_bp.route('/api/logistics/rules', methods=['GET'])
 @login_required
+@logistics_required
 def list_rules():
     """All mapping rules for the caller's company, seeding the two
     defaults on first use (see module docstring)."""
@@ -81,6 +82,7 @@ def list_rules():
 
 @logistics_bp.route('/api/logistics/rules', methods=['POST'])
 @login_required
+@logistics_required
 def create_rule():
     """Create a rule under the caller's own company. Body: {name?,
     trigger_code, actions?, rev?, mode?, is_active?}. `company_id` and
@@ -108,6 +110,7 @@ def create_rule():
 
 @logistics_bp.route('/api/logistics/rules/<int:rule_id>', methods=['PUT'])
 @login_required
+@logistics_required
 def update_rule(rule_id):
     """Update a rule. Company-scoped: a rule owned by another tenant 404s
     (MappingRuleRepository.update() can't tell "not found" from "not
@@ -133,6 +136,7 @@ def update_rule(rule_id):
 
 @logistics_bp.route('/api/logistics/rules/<int:rule_id>', methods=['DELETE'])
 @login_required
+@logistics_required
 def delete_rule(rule_id):
     """Delete a rule. Company-scoped (see update_rule's docstring)."""
     company_id = _user_company_id()

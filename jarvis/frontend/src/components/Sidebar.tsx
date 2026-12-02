@@ -124,8 +124,9 @@ const navItemsDef: NavItem[] = [
       // DB-menu filter would hide it entirely once dbModuleMap loads (see
       // Cost Centers / Evenimente TD above for the same pattern) --
       // visibility rides the parent Service group's can_access_service
-      // gate + the `return true` fallthrough in isItemVisible() instead.
-      { path: '/app/service/parc', label: 'Parc', icon: Warehouse },
+      // gate AND this item's own can_access_logistics permission (defaults
+      // to the same value as can_access_carpark for every role).
+      { path: '/app/service/parc', label: 'Parc', icon: Warehouse, permission: 'can_access_logistics' },
     ],
   },
   {

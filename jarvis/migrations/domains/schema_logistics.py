@@ -219,4 +219,21 @@ def create_schema_logistics(conn, cursor):
     ''')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lcp_company ON logistics_care_programs(company_id)')
 
+    # ── Permission column on roles table: can_access_logistics ──
+    # Mirrors carpark's `roles` column pattern (schema_carpark.py) EXACTLY.
+    # CRITICAL no-lockout requirement: the Parc module is Service/CarPark-
+    # adjacent and used by the same team, so defaults to the SAME value as
+    # can_access_carpark for every existing role -- a role that already has
+    # CarPark access gets Logistics access automatically, with no separate
+    # Setări → Roluri control surface yet (Phase-2; see routes/vehicles.py's
+    # module docstring). Runs on every boot: ADD COLUMN is idempotent, and
+    # the UPDATE unconditionally re-syncs can_access_logistics from
+    # can_access_carpark's current value (not just a one-time TRUE flip), so
+    # a later change to a role's carpark access also carries over. This runs
+    # AFTER create_schema_carpark (see init_schema.py's call order), so
+    # can_access_carpark already has its fully-resolved value (including the
+    # v2-permissions-based backfill) by the time this UPDATE runs.
+    cursor.execute('ALTER TABLE roles ADD COLUMN IF NOT EXISTS can_access_logistics BOOLEAN DEFAULT FALSE')
+    cursor.execute('UPDATE roles SET can_access_logistics = can_access_carpark')
+
     conn.commit()

@@ -17,7 +17,7 @@ from flask_login import login_required
 
 from logistics import logistics_bp
 from logistics.repositories.user_repository import LogisticsUserRepository
-from .vehicles import _user_company_id
+from .vehicles import _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -26,6 +26,7 @@ _user_repo = LogisticsUserRepository()
 
 @logistics_bp.route('/api/logistics/users', methods=['GET'])
 @login_required
+@logistics_required
 def list_users():
     """The caller's own company's users (id, name, email, phone,
     is_active, role) — company_id is never a query param, it always comes

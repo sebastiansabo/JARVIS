@@ -31,7 +31,7 @@ from logistics import logistics_bp
 from logistics.repositories.task_repository import BOARD_STATUSES, TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 from logistics.services.moves import MoveError, move_task
-from .vehicles import _user_company_id
+from .vehicles import _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -50,6 +50,7 @@ _CREATE_TASK_REQUIRED_FIELDS = ('vehicle_id', 'action', 'type')
 
 @logistics_bp.route('/api/logistics/board', methods=['GET'])
 @login_required
+@logistics_required
 def get_board():
     """Kanban board — tasks grouped into the four fixed-order status
     columns (`De făcut` / `În lucru` / `Blocat` / `Finalizat`).
@@ -88,6 +89,7 @@ def get_board():
 
 @logistics_bp.route('/api/logistics/tasks/<int:task_id>/move', methods=['POST'])
 @login_required
+@logistics_required
 def move_task_route(task_id):
     """Move a Kanban card to a new status. Body: `{to_status, block?,
     reception?, measured?}` where `block` (required only when
@@ -151,6 +153,7 @@ def move_task_route(task_id):
 
 @logistics_bp.route('/api/logistics/tasks', methods=['POST'])
 @login_required
+@logistics_required
 def create_task_route():
     """Create a new task (Kanban card) — the minimal create path backing
     the Calendar tab's "Programare nouă" dialog (Task 6 of the workspace
