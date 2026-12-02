@@ -68,6 +68,30 @@ def _apply_confirmed_guard(vehicle: Dict[str, Any], patch: Dict[str, Any]) -> Di
     return {k: v for k, v in patch.items() if not confirmed.get(k)}
 
 
+def _forward_watermark(vehicle: Dict[str, Any], event_ts: Optional[int]) -> Optional[int]:
+    """Return `event_ts` only when it strictly advances the vehicle's
+    `last_event_ts` high-water mark; None when there's nothing to stamp (no
+    event_ts, or an event_ts that is not newer than what's already
+    recorded).
+
+    `last_event_ts` is a monotonic watermark: intake.py's ordering guard
+    relies on it only ever moving forward. The guard stops strictly-older
+    events for the path it covers (order_ref-or-vin, company-scoped), but a
+    handler that resolves its row differently — e.g. `handle_eta_actualizat`
+    matches order_ref GLOBALLY — can still be reached by an out-of-order
+    event the guard didn't catch (a cross-company / company_id-omitting
+    delivery). Writing that event's older ts would drag the watermark
+    backward and silently disable the guard for every later event on the
+    row. Gating every stamp through this keeps the watermark forward-only no
+    matter which path reaches the write."""
+    if event_ts is None:
+        return None
+    current = vehicle.get('last_event_ts')
+    if current is not None and event_ts <= current:
+        return None
+    return event_ts
+
+
 def _create_vehicle_with_reception_task(ctx: RuleContext) -> Dict[str, Any]:
     """Create a new vehicle (etapa_parc='În tranzit', destinatie/vin/model/
     plate from payload) plus its first Recepție task (due_at from
@@ -216,14 +240,17 @@ def _backfill_existing_vehicle(ctx: RuleContext, existing: Dict[str, Any]) -> Di
     backfill_patch = _apply_confirmed_guard(existing, candidate_patch)
 
     # The actual DB patch = the backfill fields PLUS the stale-guard
-    # watermark. Watermark stamped only when event_ts is not None (same
-    # reasoning as handle_eta_actualizat: it's Optional, and writing NULL
-    # would erase the vehicle's existing guard value); routed through
-    # _apply_confirmed_guard too, matching that path (belt-and-suspenders
-    # — confirmed_fields never realistically contains last_event_ts).
+    # watermark. The watermark is stamped only when the event strictly
+    # advances it (_forward_watermark) — forward-only, so an out-of-order
+    # event that slips past intake.py's guard can never drag it backward;
+    # that also covers "event_ts is None" (nothing to stamp). Routed
+    # through _apply_confirmed_guard too, matching the other path
+    # (belt-and-suspenders — confirmed_fields never realistically contains
+    # last_event_ts).
     db_patch = dict(backfill_patch)
-    if ctx.event_ts is not None:
-        db_patch.update(_apply_confirmed_guard(existing, {'last_event_ts': ctx.event_ts}))
+    watermark = _forward_watermark(existing, ctx.event_ts)
+    if watermark is not None:
+        db_patch.update(_apply_confirmed_guard(existing, {'last_event_ts': watermark}))
 
     if not db_patch:
         # No identity to backfill AND no event_ts to stamp — genuinely
@@ -307,14 +334,16 @@ def handle_eta_actualizat(ctx: RuleContext) -> Dict[str, Any]:
     # order is caught by intake.py's ordering guard (deferred from Task 3 —
     # the create path already sets last_event_ts; this is the only other
     # path that applies an event to an existing vehicle, so it must too).
-    # Guarded on event_ts not being None: it's Optional on RuleContext, and
-    # writing a NULL here would erase the vehicle's existing guard value,
-    # letting a later genuinely-stale event slip past intake.py's check.
-    # Computed up front (pure, no write) so the actual writes below can run
-    # inside one transaction.
+    # Forward-only via _forward_watermark: this handler matches order_ref
+    # GLOBALLY while the guard is company-scoped, so a cross-company /
+    # company_id-omitting event can reach here unguarded — stamping its
+    # older ts would drag the watermark backward and disable the guard for
+    # every later event. Computed up front (pure, no write) so the actual
+    # writes below can run inside one transaction.
     vehicle_patch = None
-    if ctx.event_ts is not None:
-        candidate_patch = _apply_confirmed_guard(existing, {'last_event_ts': ctx.event_ts})
+    watermark = _forward_watermark(existing, ctx.event_ts)
+    if watermark is not None:
+        candidate_patch = _apply_confirmed_guard(existing, {'last_event_ts': watermark})
         if candidate_patch:
             vehicle_patch = candidate_patch
 

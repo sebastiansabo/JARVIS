@@ -60,10 +60,18 @@ def apply_event(event: Dict[str, Any]) -> Dict[str, Any]:
         outcome: Dict[str, Any] = {'result': _RESULT_IGNORED}
     else:
         vehicle_repo = LogisticsVehicleRepository()
-        # order_ref is globally UNIQUE (see vehicle_repo docstring) — no
-        # company_id filter, matching the lookup convention every handler
-        # in rules.py already uses.
-        existing_vehicle = vehicle_repo.get_vehicle_by_order_ref(order_ref)
+        # Resolve the vehicle the SAME way the handlers do — order_ref
+        # first, then a vin fallback (get_vehicle_by_order_ref_or_vin) — so
+        # the stale guard evaluates ordering against the exact row a handler
+        # would touch. Keying the guard on order_ref alone, while
+        # handle_transport_in_derulare matches order_ref OR vin, let an
+        # out-of-order push carrying a new order_ref but a known vin slip
+        # past the guard, reach the handler, and drag last_event_ts
+        # backward — silently re-opening the guard for every later event on
+        # that row.
+        existing_vehicle = vehicle_repo.get_vehicle_by_order_ref_or_vin(
+            order_ref, payload.get('vin'), company_id,
+        )
 
         if existing_vehicle is not None and _is_stale_event(
             event_ts, existing_vehicle.get('last_event_ts')

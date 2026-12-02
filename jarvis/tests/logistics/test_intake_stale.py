@@ -31,7 +31,7 @@ from database import get_cursor, get_db, release_db
 from logistics.repositories.location_repository import LocationRepository, PositionRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 from logistics.services.intake import apply_event
-from logistics.services.rules import _apply_confirmed_guard
+from logistics.services.rules import _apply_confirmed_guard, _forward_watermark
 
 from .conftest import TEST_COMPANY_ID
 
@@ -130,6 +130,109 @@ def test_older_event_does_not_overwrite_confirmed_bay(require_real_db, bay, logi
     assert fetched['position_id'] == bay['id']
     assert fetched['destinatie'] == 'Intern'
     assert fetched['last_event_ts'] == 200
+
+
+def test_forward_watermark_is_monotonic():
+    """`_forward_watermark` (pure — no DB) is the write-layer enforcement
+    that `last_event_ts` only ever advances. It returns the ts to stamp
+    only when strictly newer than what's recorded, else None (nothing to
+    stamp). This is what keeps the ordering guard's watermark from
+    regressing even on a path the guard didn't cover (e.g. a cross-company
+    `ETA actualizat`, which matches order_ref globally)."""
+    # Advances from an unset watermark (Centralizator-seeded row).
+    assert _forward_watermark({'last_event_ts': None}, 500) == 500
+    # Advances strictly forward.
+    assert _forward_watermark({'last_event_ts': 500}, 900) == 900
+    # Refuses to regress on an older event — the bug this guards against.
+    assert _forward_watermark({'last_event_ts': 900}, 500) is None
+    # Refuses an equal ts (already recorded — nothing to stamp).
+    assert _forward_watermark({'last_event_ts': 900}, 900) is None
+    # Nothing to stamp when the event carries no ts (would NULL the guard).
+    assert _forward_watermark({'last_event_ts': 900}, None) is None
+
+
+def test_older_event_matched_by_vin_is_ignored(require_real_db, logistics_cleanup):
+    """An out-of-order event that matches an existing vehicle by VIN (its
+    order_ref having since been backfilled to the real number) must be
+    caught by the stale guard exactly like an order_ref match — the guard's
+    lookup has to use the same order_ref-OR-vin key the handlers do, or the
+    event slips past the guard, reaches the handler, and drags
+    last_event_ts *backward*, silently re-opening the ordering guard for
+    every later event on that row.
+
+    Reproduces the staging e2e regression: a Centralizator-seeded
+    vin-fallback vehicle got its real order number from a push, then a
+    replayed older push carrying a *different* order_ref but the same VIN
+    reset last_event_ts from a high watermark down to the stale event's ts.
+    """
+    vehicle_repo = LogisticsVehicleRepository()
+
+    vin = 'WTESTVIN00000001'
+    vehicle = vehicle_repo.create_vehicle({
+        'order_ref': 'AW-REAL-01',        # already a real order number
+        'vin': vin,
+        'destinatie': 'Intern',
+        'last_event_ts': 2000,            # high watermark
+        'company_id': TEST_COMPANY_ID,
+    })
+
+    stale_by_vin = {
+        'order_ref': 'AW-OTHER-99',       # NOT the vehicle's order_ref
+        'code': 'Transport in derulare',
+        'event_ts': 1000,                 # strictly older than 2000
+        'payload': {'company_id': TEST_COMPANY_ID, 'vin': vin, 'model': 'STALE'},
+    }
+    result = apply_event(stale_by_vin)
+
+    # Caught by the guard before dispatch -> ignored, nothing touched.
+    assert result['result'] == 'ignored'
+    assert result['vehicle_id'] == vehicle['id']
+
+    fetched = vehicle_repo.get_vehicle_by_id(vehicle['id'])
+    assert fetched['last_event_ts'] == 2000       # watermark NOT regressed
+    assert fetched['order_ref'] == 'AW-REAL-01'   # identity unchanged
+    assert fetched['model'] is None               # stale model not applied
+
+
+def test_handler_stale_event_does_not_regress_watermark(require_real_db, logistics_cleanup):
+    """Drive a stale event THROUGH a handler to the write layer, bypassing
+    intake.py's guard entirely (a cross-company / company_id-omitting event
+    can do exactly this, since the guard is company-scoped while
+    handle_eta_actualizat matches order_ref globally). Proves
+    `_forward_watermark` keeps last_event_ts from regressing at the write
+    layer itself — reverting either stamp site to an unconditional
+    assignment would fail here, even though the guard-level test
+    (short-circuited to `ignored` before dispatch) would still pass.
+    """
+    from logistics.repositories.history_repository import HistoryRepository
+    from logistics.repositories.task_repository import TaskRepository
+    from logistics.services.rules import RuleContext, handle_transport_in_derulare
+
+    vehicle_repo = LogisticsVehicleRepository()
+    order_ref = 'AW-STALE-HANDLER'
+    vehicle = vehicle_repo.create_vehicle({
+        'order_ref': order_ref,
+        'vin': 'WTESTVIN00000002',
+        'model': 'Audi A6',
+        'destinatie': 'Intern',
+        'last_event_ts': 2000,
+        'company_id': TEST_COMPANY_ID,
+    })
+
+    ctx = RuleContext(
+        order_ref=order_ref,
+        payload={'company_id': TEST_COMPANY_ID, 'vin': 'WTESTVIN00000002', 'model': 'STALE'},
+        event_ts=1000,  # strictly older than the row's watermark (2000)
+        company_id=TEST_COMPANY_ID,
+        vehicle_repo=vehicle_repo,
+        task_repo=TaskRepository(),
+        history_repo=HistoryRepository(),
+    )
+    handle_transport_in_derulare(ctx)
+
+    fetched = vehicle_repo.get_vehicle_by_id(vehicle['id'])
+    assert fetched['last_event_ts'] == 2000    # not dragged down to 1000
+    assert fetched['model'] == 'Audi A6'        # real value never overwritten
 
 
 def test_newer_event_still_advances_last_event_ts(require_real_db, logistics_cleanup):
