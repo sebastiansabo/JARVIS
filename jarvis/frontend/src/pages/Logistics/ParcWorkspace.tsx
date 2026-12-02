@@ -1,13 +1,26 @@
 import { useSearchParams } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import { Sun, LayoutGrid, List, CalendarDays, Settings } from 'lucide-react'
 
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { logisticsApi } from '@/api/logistics'
+import { useAuthStore } from '@/stores/authStore'
+import { useLogisticsStore } from '@/stores/logisticsStore'
 import { ParcList } from './Parc'
 import { ParcBoard } from './Kanban'
 import { Azi } from './Azi'
 import { ParcCalendar } from './Calendar'
 import { Setari } from './Setari'
+
+const ALL_COMPANIES_VALUE = 'all'
 
 export type ParcTab = 'azi' | 'status' | 'parc' | 'calendar' | 'setari'
 
@@ -51,12 +64,61 @@ export default function ParcWorkspace() {
     )
   }
 
+  // Tenant switcher ("Toate Companiile") — the per-tab data queries read the
+  // selected scope via useLogisticsCompanyScope(); here we only render the
+  // picker and persist the choice. Shown only when the caller can see more
+  // than one company (Admins: all; others: their actable set).
+  const user = useAuthStore((s) => s.user)
+  const selectedCompanyId = useLogisticsStore((s) => s.selectedCompanyId)
+  const allCompanies = useLogisticsStore((s) => s.allCompanies)
+  const setSelectedCompanyId = useLogisticsStore((s) => s.setSelectedCompanyId)
+  const setAllCompanies = useLogisticsStore((s) => s.setAllCompanies)
+
+  const { data: companiesData } = useQuery({
+    queryKey: ['logistics', 'companies'],
+    queryFn: () => logisticsApi.getCompanies(),
+    staleTime: 5 * 60 * 1000,
+  })
+  const companies = companiesData?.companies ?? []
+  const effectiveCompanyId = selectedCompanyId ?? user?.company_id ?? null
+  const selectValue = allCompanies
+    ? ALL_COMPANIES_VALUE
+    : effectiveCompanyId != null
+      ? String(effectiveCompanyId)
+      : ALL_COMPANIES_VALUE
+
+  function handleCompanyChange(value: string) {
+    if (value === ALL_COMPANIES_VALUE) {
+      setAllCompanies(true)
+    } else {
+      setAllCompanies(false)
+      setSelectedCompanyId(Number(value))
+    }
+  }
+
   return (
     <div className="space-y-4">
-      <PageHeader
-        title="Parc"
-        description="Registrul auto și panoul de lucru — mașinile în custodie"
-      />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <PageHeader
+          title="Parc"
+          description="Registrul auto și panoul de lucru — mașinile în custodie"
+        />
+        {companies.length > 1 && (
+          <Select value={selectValue} onValueChange={handleCompanyChange}>
+            <SelectTrigger className="w-44 sm:w-52">
+              <SelectValue placeholder="Companie" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_COMPANIES_VALUE}>Toate Companiile</SelectItem>
+              {companies.map((c) => (
+                <SelectItem key={c.id} value={String(c.id)}>
+                  {c.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
+      </div>
 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>

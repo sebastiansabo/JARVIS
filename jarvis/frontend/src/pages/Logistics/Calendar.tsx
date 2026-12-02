@@ -24,6 +24,7 @@ import {
   SelectItem,
 } from '@/components/ui/select'
 import { logisticsApi, type CalendarAppointment } from '@/api/logistics'
+import { useLogisticsCompanyScope } from '@/stores/logisticsStore'
 import { formatDueTime } from './Kanban.helpers'
 import { extractErrorMessage } from './Parc.helpers'
 import {
@@ -206,9 +207,11 @@ export function ParcCalendar() {
   const from = toDateParam(week[0])
   const to = toDateParam(week[6])
 
+  const scope = useLogisticsCompanyScope()
+
   const { data, isPending, error } = useQuery({
-    queryKey: ['logistics', 'calendar', from, to],
-    queryFn: () => logisticsApi.getCalendar({ from, to }),
+    queryKey: ['logistics', 'calendar', scope, from, to],
+    queryFn: () => logisticsApi.getCalendar({ from, to }, scope),
   })
 
   const appointments = data?.appointments ?? []
@@ -235,7 +238,10 @@ export function ParcCalendar() {
 
   // Vehicle options for the dialog's picker -- only fetched once the dialog
   // is actually open, so the Calendar tab's normal load doesn't pay for a
-  // second request it usually doesn't need.
+  // second request it usually doesn't need. Deliberately NOT scoped by the
+  // tenant switcher: creating a task is an own-company WRITE (the backend
+  // 403s a vehicle from another tenant), so the picker must only offer the
+  // caller's own-company vehicles regardless of the "Toate Companiile" view.
   const { data: vehiclesData } = useQuery({
     queryKey: ['logistics', 'vehicles', 'all-for-new-appointment'],
     queryFn: () => logisticsApi.listVehicles(),

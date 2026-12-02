@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Skeleton } from '@/components/ui/skeleton'
 import { logisticsApi, type DashboardTaskCard } from '@/api/logistics'
+import { useLogisticsCompanyScope } from '@/stores/logisticsStore'
 import { formatDueTime } from './Kanban.helpers'
 import { extractErrorMessage } from './Parc.helpers'
 import {
@@ -111,10 +112,11 @@ function SituatiaParcului({ situatiaParcului }: { situatiaParcului: Record<strin
  * no separate fetch per tab), and "Situația parcului". */
 export function Azi() {
   const [agendaFilter, setAgendaFilter] = useState<AgendaFilterTab>('Toate')
+  const scope = useLogisticsCompanyScope()
 
   const { data, isPending, error } = useQuery({
-    queryKey: ['logistics', 'today'],
-    queryFn: () => logisticsApi.getToday(),
+    queryKey: ['logistics', 'today', scope],
+    queryFn: () => logisticsApi.getToday(scope),
   })
 
   const agenda = data?.agenda ?? []

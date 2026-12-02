@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from psycopg2.extras import Json
 
 from core.base_repository import BaseRepository
+from logistics.repositories._scope import _NO_SCOPE, company_scope_clause
 
 # JSONB columns on logistics_tasks.
 TASK_JSONB_FIELDS = {'measured_result'}
@@ -124,8 +125,10 @@ class TaskRepository(BaseRepository):
           location_id  — exact match on the vehicle's current location
                          (logistics_vehicles.location_id)
           assignee     — exact match on logistics_tasks.assignee
-          company_id   — tenant scope (every query is scoped by this, on
-                         the task row itself -- mirrors list_tasks())
+          company_id   — single-company tenant scope (on the task row)
+          company_ids  — multi-company 'Toate Companiile' scope (None=every
+                         company for Admin, []=nothing, [ids]=IN); supersedes
+                         company_id when present (see company_scope_clause)
 
         Each card dict has exactly 9 keys: id, title, type, vehicle_model,
         order_ref, location_name, position_code, assignee, due_at.
@@ -144,8 +147,12 @@ class TaskRepository(BaseRepository):
         Cards within a column are ordered by creation (oldest first), tied
         broken by id, so the ordering is stable across calls.
         """
-        where = ['t.company_id = %s']
-        params: list = [filters.get('company_id')]
+        scope_clause, scope_params = company_scope_clause(
+            't.company_id', filters.get('company_id'),
+            filters.get('company_ids', _NO_SCOPE),
+        )
+        where = [scope_clause]
+        params: list = list(scope_params)
 
         q = filters.get('q')
         if q:
@@ -188,7 +195,8 @@ class TaskRepository(BaseRepository):
             # is dropped rather than crashing the whole board.
         return board
 
-    def list_appointments(self, company_id: int, date_from: date, date_to: date) -> List[Dict[str, Any]]:
+    def list_appointments(self, company_id: int, date_from: date, date_to: date,
+                          company_ids=_NO_SCOPE) -> List[Dict[str, Any]]:
         """Calendar appointments (Task 5 of the workspace plan) — tasks whose
         `due_at` falls on a day inside `[date_from, date_to]` (inclusive),
         for the Calendar tab's week view.
@@ -213,8 +221,11 @@ class TaskRepository(BaseRepository):
         Ordered by due_at ascending (then id) so a day's appointments render
         in chronological order and ties are stable across calls.
         """
+        scope_clause, scope_params = company_scope_clause(
+            't.company_id', company_id, company_ids,
+        )
         rows = self.query_all(
-            '''
+            f'''
             SELECT
                 t.id, t.action AS title, t.type,
                 v.model AS vehicle_model, v.order_ref,
@@ -222,12 +233,12 @@ class TaskRepository(BaseRepository):
                 t.assignee
             FROM logistics_tasks t
             JOIN logistics_vehicles v ON t.vehicle_id = v.id
-            WHERE t.company_id = %s
+            WHERE {scope_clause}
               AND t.due_at IS NOT NULL
               AND t.due_at::date BETWEEN %s AND %s
             ORDER BY t.due_at ASC, t.id ASC
             ''',
-            (company_id, date_from, date_to),
+            (*scope_params, date_from, date_to),
         )
 
         appointments = []

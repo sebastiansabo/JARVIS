@@ -24,6 +24,7 @@ import {
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 import { logisticsApi, type ParcVehicleRow } from '@/api/logistics'
+import { useLogisticsCompanyScope } from '@/stores/logisticsStore'
 import {
   EMPTY_PARC_FILTERS,
   parseParcFiltersFromSearch,
@@ -72,17 +73,22 @@ export function ParcList() {
   const filters = useMemo(() => parseParcFiltersFromSearch(location.search), [location.search])
   const apiFilters = useMemo(() => toListVehiclesFilters(filters), [filters])
 
+  // Tenant switcher scope — part of the query key so switching company
+  // re-fetches, and forwarded to the API as `company_id`.
+  const scope = useLogisticsCompanyScope()
+
   const { data, isFetching, error } = useQuery({
-    queryKey: ['logistics', 'vehicles', apiFilters],
-    queryFn: () => logisticsApi.listVehicles(apiFilters),
+    queryKey: ['logistics', 'vehicles', scope, apiFilters],
+    queryFn: () => logisticsApi.listVehicles(apiFilters, scope),
   })
 
-  // Separate, unfiltered (company-wide) fetch purely to populate the
-  // Locație dropdown -- so narrowing by etapă/destinație/predare doesn't
-  // also shrink which locations are offered as a filter.
+  // Separate, unfiltered (scope-wide) fetch purely to populate the Locație
+  // dropdown -- so narrowing by etapă/destinație/predare doesn't also shrink
+  // which locations are offered as a filter. Scoped the same as the list so
+  // the options match the companies in view.
   const { data: allData } = useQuery({
-    queryKey: ['logistics', 'vehicles', 'all-for-location-options'],
-    queryFn: () => logisticsApi.listVehicles({}),
+    queryKey: ['logistics', 'vehicles', scope, 'all-for-location-options'],
+    queryFn: () => logisticsApi.listVehicles({}, scope),
   })
   const locationOptions = useMemo(
     () => distinctLocationOptions(allData?.vehicles ?? []),

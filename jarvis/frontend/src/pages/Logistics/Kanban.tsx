@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { cn } from '@/lib/utils'
 import { logisticsApi, type KanbanBoardStatus, type KanbanCard, type MoveTaskContext } from '@/api/logistics'
+import { useLogisticsCompanyScope } from '@/stores/logisticsStore'
 import {
   EMPTY_KANBAN_FILTERS,
   groupBoardIntoColumns,
@@ -307,19 +308,22 @@ export function ParcBoard() {
   const [filters, setFilters] = useState<KanbanFiltersState>(EMPTY_KANBAN_FILTERS)
   const apiFilters = useMemo(() => toGetBoardFilters(filters), [filters])
 
+  // Tenant switcher scope — keyed + forwarded so switching company re-fetches.
+  const scope = useLogisticsCompanyScope()
+
   const { data, isFetching, error } = useQuery({
-    queryKey: ['logistics', 'board', apiFilters],
-    queryFn: () => logisticsApi.getBoard(apiFilters),
+    queryKey: ['logistics', 'board', scope, apiFilters],
+    queryFn: () => logisticsApi.getBoard(apiFilters, scope),
   })
 
-  // Separate, unfiltered (company-wide) fetch purely to populate the
+  // Separate, unfiltered (scope-wide) fetch purely to populate the
   // Locație/Responsabil dropdown options -- same reason Parc.tsx keeps a
   // second unfiltered fetch for its Locație dropdown (Task 6): deriving
   // options from the already-filtered board would make a selected
   // assignee/location narrow its OWN dropdown down to just itself.
   const { data: allData } = useQuery({
-    queryKey: ['logistics', 'board', 'all-for-filter-options'],
-    queryFn: () => logisticsApi.getBoard({}),
+    queryKey: ['logistics', 'board', scope, 'all-for-filter-options'],
+    queryFn: () => logisticsApi.getBoard({}, scope),
   })
 
   const rawBoard = data?.board

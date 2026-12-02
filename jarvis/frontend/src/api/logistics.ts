@@ -1,5 +1,26 @@
 import { api } from './client'
 
+// ── Tenant switcher (GET /api/logistics/companies) ─────────────────────
+// The acting company every Parc read sends as `company_id`: a number, the
+// literal 'all' (Toate Companiile), or null to omit it (backend falls back
+// to the caller's own company). Mirrors carpark's companyScope.
+export type LogisticsCompanyScope = number | 'all' | null
+
+export interface LogisticsCompany {
+  id: number
+  name: string
+}
+
+// Append the tenant scope to a params object when one is set. Kept as a
+// single helper so every read method scopes identically.
+function withScope(
+  params: Record<string, string>,
+  scope?: LogisticsCompanyScope,
+): Record<string, string> {
+  if (scope != null) params.company_id = String(scope)
+  return params
+}
+
 // ── Parc register (GET /api/logistics/vehicles) ────────────────────────
 // Mirrors jarvis/logistics/repositories/vehicle_repository.py::list_vehicles
 // row shape: the 8 display columns (vehicul/comanda/locatie/pozitie/
@@ -333,9 +354,10 @@ export interface SimulateIntakeResult {
 }
 
 export const logisticsApi = {
-  // company_id is never sent from the client -- the backend resolves the
-  // acting company from current_user (see jarvis/logistics/routes/vehicles.py).
-  listVehicles: (filters: ListVehiclesFilters = {}) => {
+  // `scope` is the tenant switcher: a company id, 'all' (Toate Companiile),
+  // or omitted/null -> the backend falls back to current_user's own company
+  // (see jarvis/logistics/routes/vehicles.py::_company_filters).
+  listVehicles: (filters: ListVehiclesFilters = {}, scope?: LogisticsCompanyScope) => {
     const params: Record<string, string> = {}
     if (filters.q) params.q = filters.q
     if (filters.location_id != null) params.location_id = String(filters.location_id)
@@ -344,17 +366,17 @@ export const logisticsApi = {
     if (filters.predare) params.predare = filters.predare
     if (filters.sort) params.sort = filters.sort
     if (filters.dir) params.dir = filters.dir
-    return api.get<{ vehicles: ParcVehicleRow[] }>('/api/logistics/vehicles', params)
+    return api.get<{ vehicles: ParcVehicleRow[] }>('/api/logistics/vehicles', withScope(params, scope))
   },
 
-  // Same company-scoping note as listVehicles -- see
-  // jarvis/logistics/routes/tasks.py::get_board / _user_company_id.
-  getBoard: (filters: GetBoardFilters = {}) => {
+  // Same tenant-scope note as listVehicles -- see
+  // jarvis/logistics/routes/tasks.py::get_board / _company_filters.
+  getBoard: (filters: GetBoardFilters = {}, scope?: LogisticsCompanyScope) => {
     const params: Record<string, string> = {}
     if (filters.q) params.q = filters.q
     if (filters.location_id != null) params.location_id = String(filters.location_id)
     if (filters.assignee) params.assignee = filters.assignee
-    return api.get<{ board: KanbanBoardDict }>('/api/logistics/board', params)
+    return api.get<{ board: KanbanBoardDict }>('/api/logistics/board', withScope(params, scope))
   },
 
   // See jarvis/logistics/routes/tasks.py::move_task_route -- `ctx` is sent
@@ -363,19 +385,25 @@ export const logisticsApi = {
   moveTask: (id: number, to_status: KanbanBoardStatus, ctx: MoveTaskContext = {}) =>
     api.post<{ task: MovedTask }>(`/api/logistics/tasks/${id}/move`, { to_status, ...ctx }),
 
-  // See jarvis/logistics/routes/dashboard.py -- company_id is never sent
-  // from the client, same note as listVehicles/getBoard above.
-  getToday: () => api.get<DashboardSnapshot>('/api/logistics/today'),
+  // See jarvis/logistics/routes/dashboard.py -- same tenant-scope note as
+  // listVehicles/getBoard above.
+  getToday: (scope?: LogisticsCompanyScope) =>
+    api.get<DashboardSnapshot>('/api/logistics/today', withScope({}, scope)),
 
   // See jarvis/logistics/routes/calendar.py -- `from`/`to` are optional;
   // omitting either lets the backend default to the current week. Same
-  // company-scoping note as listVehicles/getBoard above.
-  getCalendar: (range: Partial<GetCalendarRange> = {}) => {
+  // tenant-scope note as listVehicles/getBoard above.
+  getCalendar: (range: Partial<GetCalendarRange> = {}, scope?: LogisticsCompanyScope) => {
     const params: Record<string, string> = {}
     if (range.from) params.from = range.from
     if (range.to) params.to = range.to
-    return api.get<{ appointments: CalendarAppointment[] }>('/api/logistics/calendar', params)
+    return api.get<{ appointments: CalendarAppointment[] }>('/api/logistics/calendar', withScope(params, scope))
   },
+
+  // Companies for the Parc tenant switcher — scoped to the caller's own +
+  // org-responsable companies (Admin: all). See
+  // jarvis/logistics/routes/vehicles.py::list_companies.
+  getCompanies: () => api.get<{ companies: LogisticsCompany[] }>('/api/logistics/companies'),
 
   // See jarvis/logistics/routes/tasks.py::create_task_route -- the backend
   // 403s if vehicle_id doesn't belong to the caller's own company.

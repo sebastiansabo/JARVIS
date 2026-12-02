@@ -21,7 +21,8 @@ from flask_login import login_required
 
 from logistics import logistics_bp
 from logistics.repositories.dashboard_repository import DashboardRepository
-from .vehicles import _user_company_id, logistics_required
+from logistics.repositories._scope import _NO_SCOPE
+from .vehicles import _company_filters, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -36,19 +37,19 @@ def get_today():
     the caller's own company (see _user_company_id), as of the server's
     current date.
 
-    company_id is never a query param here — it's always the caller's own
-    company, so a request can't read another tenant's dashboard by passing
-    a different id.
+    `company_id` is the tenant scope (same contract as the register): `all`
+    -> Toate Companiile, a numeric id -> that company if permitted (else
+    403), absent -> the caller's own company.
     """
-    company_id = _user_company_id()
+    scope = _company_filters()
     try:
-        snapshot = _dashboard_repo.today(company_id, date.today())
+        snapshot = _dashboard_repo.today(
+            scope.get('company_id'), date.today(),
+            company_ids=scope.get('company_ids', _NO_SCOPE),
+        )
         return jsonify(snapshot), 200
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     except Exception as e:
-        logger.error(
-            'Azi dashboard query failed (company_id=%r): %s',
-            company_id, e, exc_info=True,
-        )
+        logger.error('Azi dashboard query failed (scope=%r): %s', scope, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500

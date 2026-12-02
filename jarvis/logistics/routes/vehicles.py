@@ -20,9 +20,10 @@ routes/intake.py's documented convention:
 import logging
 from functools import wraps
 
-from flask import request, jsonify
+from flask import request, jsonify, abort, make_response
 from flask_login import login_required, current_user
 
+from core.organization.manager_utils import get_actable_company_ids
 from logistics import logistics_bp
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 
@@ -38,9 +39,66 @@ _PASSTHROUGH_FILTER_KEYS = ('q', 'destinatie', 'etapa', 'predare', 'sort', 'dir'
 
 
 def _user_company_id():
-    """The acting company for Parc register reads: the logged-in user's own
-    company_id (Phase-1 — see module docstring)."""
+    """The acting company for config reads (Setări: checklists, îngrijire,
+    mapping rules…): the logged-in user's own company_id. The cross-company
+    tenant switcher applies only to the vehicle-bearing views (register,
+    board, Azi, calendar) via `_company_filters()` below — per-company config
+    stays scoped to the caller's own company."""
     return getattr(current_user, 'company_id', None)
+
+
+# ── Cross-company tenant switcher (mirrors carpark/routes/vehicles.py) ──
+# The Parc register, Kanban board, Azi dashboard and Calendar support a
+# "Toate Companiile" view. WHO sees what is identical to CarPark:
+#   Admin (can_access_settings) -> every company;
+#   everyone else -> own company + their org-responsable actable set.
+# The three helpers below resolve that scope; the data stays protected
+# because a caller can never widen past get_actable_company_ids().
+
+def _acting_company_id():
+    """Single acting company for a scoped read: a request-provided
+    `company_id` when the caller may act on it (own + actable set; Admin =
+    any), else 403. Absent/blank falls back to the user's own company.
+    `all` is handled upstream in `_company_filters` and never reaches here."""
+    cid = request.args.get('company_id')
+    if cid not in (None, '', 'all'):
+        try:
+            cid_int = int(cid)
+        except (TypeError, ValueError):
+            cid_int = None
+        if cid_int is not None:
+            if not getattr(current_user, 'can_access_settings', False) \
+                    and cid_int not in get_actable_company_ids(current_user.id):
+                abort(make_response(jsonify({'error': 'Company not permitted'}), 403))
+            return cid_int
+    return getattr(current_user, 'company_id', None)
+
+
+def _all_companies_scope():
+    """Company ids for the 'Toate Companiile' view:
+      None   -> every company (Admin picking Toate Companiile)
+      [ids]  -> the non-Admin's actable set (own + org-responsable), sorted;
+                falls back to [own], or [] when the user has no company.
+    Mirrors GET /api/logistics/companies so the 'all' aggregate never exposes
+    more than the switcher already lists."""
+    if getattr(current_user, 'can_access_settings', False):
+        return None
+    ids = get_actable_company_ids(current_user.id)
+    if not ids:
+        own = getattr(current_user, 'company_id', None)
+        return [own] if own else []
+    return sorted(ids)
+
+
+def _company_filters():
+    """Resolve the request's tenant scope into repo filter keys, so the
+    scoping logic lives in exactly one place:
+      company_id=all -> {'company_ids': <None|list>}  (Toate Companiile)
+      otherwise      -> {'company_id': <int|None>}    (single company)
+    """
+    if request.args.get('company_id') == 'all':
+        return {'company_ids': _all_companies_scope()}
+    return {'company_id': _acting_company_id()}
 
 
 # ── Permission decorator ──
@@ -69,11 +127,13 @@ def list_vehicles():
     """Parc register — flat, filterable, sortable vehicle list.
 
     Query params: q, location_id, destinatie, etapa, predare, sort, dir.
-    company_id is never a query param here — it's always the caller's own
-    company (see _user_company_id), so a request can't read another
-    tenant's register by passing a different id.
+    `company_id` is the tenant scope: `all` -> the Toate Companiile view
+    (Admin: every company; others: their actable set); a numeric id ->
+    that company if the caller may act on it (else 403); absent -> the
+    caller's own company. So a request can never read a tenant it isn't
+    permitted to (see _acting_company_id / _all_companies_scope).
     """
-    filters = {'company_id': _user_company_id()}
+    filters = dict(_company_filters())
 
     for key in _PASSTHROUGH_FILTER_KEYS:
         value = request.args.get(key)
@@ -94,7 +154,27 @@ def list_vehicles():
         return jsonify({'error': str(e)}), 400
     except Exception as e:
         logger.error(
-            'Parc register query failed (company_id=%r, filters=%r): %s',
-            filters.get('company_id'), filters, e, exc_info=True,
+            'Parc register query failed (filters=%r): %s',
+            filters, e, exc_info=True,
         )
+        return jsonify({'error': 'Internal error'}), 500
+
+
+@logistics_bp.route('/api/logistics/companies', methods=['GET'])
+@login_required
+@logistics_required
+def list_companies():
+    """Companies for the Parc 'Toate Companiile' tenant switcher — the
+    caller's own + org-responsable companies (Admin: all). Scoped identically
+    to `_all_companies_scope()` so the dropdown and the 'all' aggregate offer
+    exactly the same set."""
+    if getattr(current_user, 'can_access_settings', False):
+        company_ids = None
+    else:
+        company_ids = get_actable_company_ids(current_user.id)
+    try:
+        companies = _vehicle_repo.list_companies(company_ids=company_ids)
+        return jsonify({'companies': companies}), 200
+    except Exception as e:
+        logger.error('Parc companies list failed: %s', e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500

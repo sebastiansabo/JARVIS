@@ -21,7 +21,8 @@ from flask_login import login_required
 
 from logistics import logistics_bp
 from logistics.repositories.task_repository import TaskRepository
-from .vehicles import _user_company_id, logistics_required
+from logistics.repositories._scope import _NO_SCOPE
+from .vehicles import _company_filters, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -50,8 +51,9 @@ def get_calendar():
     valid YYYY-MM-DD date -> 400.
 
     company_id is never a query param here — it's always the caller's own
-    company (see _user_company_id), so a request can't read another
-    tenant's calendar by passing a different id.
+    `company_id` is the tenant scope (same contract as the register): `all`
+    -> Toate Companiile, a numeric id -> that company if permitted (else
+    403), absent -> the caller's own company.
     """
     from_raw = request.args.get('from')
     to_raw = request.args.get('to')
@@ -65,15 +67,18 @@ def get_calendar():
         except ValueError:
             return jsonify({'error': 'from/to must be YYYY-MM-DD dates'}), 400
 
-    company_id = _user_company_id()
+    scope = _company_filters()
     try:
-        appointments = _task_repo.list_appointments(company_id, date_from, date_to)
+        appointments = _task_repo.list_appointments(
+            scope.get('company_id'), date_from, date_to,
+            company_ids=scope.get('company_ids', _NO_SCOPE),
+        )
         return jsonify({'appointments': appointments}), 200
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
     except Exception as e:
         logger.error(
-            'Calendar query failed (company_id=%r, from=%r, to=%r): %s',
-            company_id, date_from, date_to, e, exc_info=True,
+            'Calendar query failed (scope=%r, from=%r, to=%r): %s',
+            scope, date_from, date_to, e, exc_info=True,
         )
         return jsonify({'error': 'Internal error'}), 500

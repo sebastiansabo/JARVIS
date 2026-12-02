@@ -31,7 +31,7 @@ from logistics import logistics_bp
 from logistics.repositories.task_repository import BOARD_STATUSES, TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 from logistics.services.moves import MoveError, move_task
-from .vehicles import _user_company_id, logistics_required
+from .vehicles import _company_filters, _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -60,7 +60,7 @@ def get_board():
     _user_company_id), so a request can't read another tenant's board by
     passing a different id.
     """
-    filters = {'company_id': _user_company_id()}
+    filters = dict(_company_filters())
 
     for key in _PASSTHROUGH_FILTER_KEYS:
         value = request.args.get(key)
@@ -119,11 +119,13 @@ def move_task_route(task_id):
     if task is None:
         return jsonify({'error': f'task {task_id} not found'}), 400
     caller_company_id = _user_company_id()
-    # Fail closed: a caller with no company (company_id is None) must never
-    # match a task whose own company_id happens to also be None (`None ==
-    # None` is True in Python, unlike the `company_id = %s` SQL filter the
-    # read routes use, where a NULL param matches no row) — require a real,
-    # equal company_id on both sides.
+    # Cross-tenant WRITE guard stays strictly own-company (the cross-company
+    # tenant switcher is read-only — see vehicles.py). Fail closed: a caller
+    # with no company (company_id is None) must never match a task whose own
+    # company_id happens to also be None (`None == None` is True in Python,
+    # unlike the `company_id = %s` SQL filter the read routes use, where a
+    # NULL param matches no row) — require a real, equal company_id on both
+    # sides.
     if caller_company_id is None or task.get('company_id') != caller_company_id:
         return jsonify({'error': 'Forbidden'}), 403
 
@@ -181,7 +183,9 @@ def create_task_route():
         return jsonify({'error': f'vehicle {vehicle_id} not found'}), 400
 
     caller_company_id = _user_company_id()
-    # Fail closed -- same None-vs-None guard as move_task_route above.
+    # Cross-tenant WRITE guard stays strictly own-company (the tenant
+    # switcher is read-only). Fail closed -- same None-vs-None guard as
+    # move_task_route above.
     if caller_company_id is None or vehicle.get('company_id') != caller_company_id:
         return jsonify({'error': 'Forbidden'}), 403
 

@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from psycopg2.extras import Json
 
 from core.base_repository import BaseRepository
+from logistics.repositories._scope import _NO_SCOPE, company_scope_clause
 
 # JSONB columns on logistics_vehicles. psycopg2 cannot adapt a raw Python
 # dict into JSONB directly (it raises "can't adapt type 'dict'"), so any
@@ -183,7 +184,10 @@ class LogisticsVehicleRepository(BaseRepository):
           sort         — one of the 8 display columns (see
                          `_VEHICLE_SORT_COLUMNS`); unknown/absent -> default order
           dir          — 'asc' (default) or 'desc'; anything else -> 'asc'
-          company_id   — tenant scope (every query is scoped by this)
+          company_id   — single-company tenant scope
+          company_ids  — multi-company 'Toate Companiile' scope (None=every
+                         company for Admin, []=nothing, [ids]=IN); when present
+                         it supersedes company_id (see company_scope_clause)
 
         Returns rows shaped for the Parc table: the 8 display columns
         (vehicul, comanda, locatie, pozitie, destinatie, etapa_parc, predare,
@@ -194,8 +198,12 @@ class LogisticsVehicleRepository(BaseRepository):
         to `v.id ASC` (insertion order) -- never "whatever Postgres felt like
         today" for two rows with equal sort keys.
         """
-        where = ['v.company_id = %s']
-        params: list = [filters.get('company_id')]
+        scope_clause, scope_params = company_scope_clause(
+            'v.company_id', filters.get('company_id'),
+            filters.get('company_ids', _NO_SCOPE),
+        )
+        where = [scope_clause]
+        params: list = list(scope_params)
 
         q = filters.get('q')
         if q:
@@ -246,3 +254,20 @@ class LogisticsVehicleRepository(BaseRepository):
             ORDER BY {order_clause}
         '''
         return self.query_all(sql, tuple(params))
+
+    def list_companies(self, company_ids=None) -> List[Dict[str, Any]]:
+        """Companies for the Parc 'Toate Companiile' tenant switcher.
+
+        Scoped identically to _all_companies_scope() so the dropdown never
+        offers (nor the 'all' aggregate exposes) a company the caller may not
+        view: company_ids=None -> every company (Admin); [] -> none; [ids] ->
+        those. Returns [{id, name}] (name = companies.company).
+        """
+        if company_ids is None:
+            return self.query_all('SELECT id, company AS name FROM companies ORDER BY company')
+        if not company_ids:
+            return []
+        return self.query_all(
+            'SELECT id, company AS name FROM companies WHERE id = ANY(%s) ORDER BY company',
+            (list(company_ids),),
+        )

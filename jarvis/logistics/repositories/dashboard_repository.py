@@ -9,6 +9,7 @@ from datetime import date
 from typing import Any, Dict, Optional
 
 from core.base_repository import BaseRepository
+from logistics.repositories._scope import _NO_SCOPE, company_scope_clause
 
 # Task type that represents a scheduled appointment (the "Programări azi"
 # stat card).
@@ -36,7 +37,7 @@ _TASK_CARD_SELECT = '''
 class DashboardRepository(BaseRepository):
     """Data access for the Azi (today) landing-dashboard aggregate."""
 
-    def today(self, company_id: int, today_date: date) -> Dict[str, Any]:
+    def today(self, company_id: int, today_date: date, company_ids=_NO_SCOPE) -> Dict[str, Any]:
         """One snapshot of "today" for the Azi dashboard.
 
         Returns a dict with:
@@ -61,19 +62,26 @@ class DashboardRepository(BaseRepository):
         (`t.due_at::date = %s`) — dict_from_row serializes due_at to an ISO
         string, which can't be date-compared correctly in Python.
         """
+        # One scope resolution, reused across every sub-query — aliased
+        # (`t.company_id`) for the task-card joins, bare (`company_id`) for
+        # the single-table vehicle/task counts. Supports the 'Toate
+        # Companiile' view (company_ids) exactly like the register/board.
+        t_clause, t_params = company_scope_clause('t.company_id', company_id, company_ids)
+        c_clause, c_params = company_scope_clause('company_id', company_id, company_ids)
+
         today_tasks = self.query_all(
             f'''{_TASK_CARD_SELECT}
-            WHERE t.company_id = %s AND t.due_at::date = %s
+            WHERE {t_clause} AND t.due_at::date = %s
             ORDER BY t.due_at ASC, t.id ASC
             ''',
-            (company_id, today_date),
+            (*t_params, today_date),
         )
 
         programari_azi = sum(1 for task in today_tasks if task['type'] == _PROGRAMARE)
 
         masini_row = self.query_one(
-            'SELECT COUNT(*) AS cnt FROM logistics_vehicles WHERE company_id = %s',
-            (company_id,),
+            f'SELECT COUNT(*) AS cnt FROM logistics_vehicles WHERE {c_clause}',
+            tuple(c_params),
         )
         masini_in_custodie = masini_row['cnt'] if masini_row else 0
 
@@ -81,29 +89,29 @@ class DashboardRepository(BaseRepository):
         # vehicle_id), not COUNT(*): a vehicle with two Blocat tasks must
         # still count as one blocked car, not two.
         blocaje_row = self.query_one(
-            'SELECT COUNT(DISTINCT vehicle_id) AS cnt FROM logistics_tasks WHERE company_id = %s AND status = %s',
-            (company_id, _BLOCAT),
+            f'SELECT COUNT(DISTINCT vehicle_id) AS cnt FROM logistics_tasks WHERE {c_clause} AND status = %s',
+            (*c_params, _BLOCAT),
         )
         blocaje = blocaje_row['cnt'] if blocaje_row else 0
 
         etapa_rows = self.query_all(
-            '''
+            f'''
             SELECT etapa_parc, COUNT(*) AS cnt
             FROM logistics_vehicles
-            WHERE company_id = %s
+            WHERE {c_clause}
             GROUP BY etapa_parc
             ''',
-            (company_id,),
+            tuple(c_params),
         )
         situatia_parcului = {row['etapa_parc']: row['cnt'] for row in etapa_rows}
 
         activitate_in_lucru: Optional[Dict[str, Any]] = self.query_one(
             f'''{_TASK_CARD_SELECT}
-            WHERE t.company_id = %s AND t.status = %s
+            WHERE {t_clause} AND t.status = %s
             ORDER BY t.created_at ASC, t.id ASC
             LIMIT 1
             ''',
-            (company_id, _IN_LUCRU),
+            (*t_params, _IN_LUCRU),
         )
 
         return {
