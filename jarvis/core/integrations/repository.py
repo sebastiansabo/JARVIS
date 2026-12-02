@@ -34,3 +34,20 @@ class IntegrationsRepository(BaseRepository):
               AND (u.company_id = %s OR r.can_access_settings = TRUE)
             ORDER BY u.name, u.id
         ''', (company_id,)) or []
+
+    def search_active_company_users(self, company_id, query='', limit=20):
+        """Active company identities for tenant-scoped advisor mapping.
+
+        This intentionally does not filter by BUSINESS CONTROL permissions: a
+        salesperson can be mapped in Alpha without being an Alpha user.
+        """
+        needle = f"%{query.strip()}%"
+        return self.query_all('''
+            SELECT u.id, u.email, u.name
+            FROM users u
+            WHERE u.is_active = TRUE
+              AND u.company_id = %s
+              AND (%s = '' OR u.name ILIKE %s OR COALESCE(u.email, '') ILIKE %s)
+            ORDER BY u.name, u.id
+            LIMIT %s
+        ''', (company_id, query.strip(), needle, needle, limit)) or []
