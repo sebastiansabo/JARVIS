@@ -73,3 +73,38 @@ def test_untouched_line_is_none():
     out = per_line_amounts(invoices, prices, {})
     assert out[2]["status"] == "NONE" and out[2]["invoiced_eur"] == 0.0
     assert out[1]["status"] == "INVOICED"
+
+
+def test_remaining_uses_full_final_even_with_a_legacy_storno():
+    invoices = [
+        {**_inv(10, "INVOICE", 2224, [1]), "invoice_number": 9200548},
+        _inv(20, "STORNO", -44486, [1], date="2026-05-12"),
+        {**_inv(30, "FINAL", 44486, [1], date="2026-05-12"), "invoice_number": 9201337},
+    ]
+    out = per_line_amounts(invoices, {1: 44486.0}, {})
+    assert out[1]["remaining_eur"] == 0.0
+    assert out[1]["invoiced_eur"] == 2224.0
+
+
+def test_remaining_uses_the_final_per_car_or_sums_advances_without_stornos():
+    invoices = [
+        {**_inv(10, "INVOICE", 3000, [1, 2]), "invoice_number": 9200001},
+        {**_inv(11, "INVOICE", 300, [2]), "invoice_number": 9200002},
+        _inv(20, "STORNO", -3000, [1, 2], date="2026-02-01"),
+        {**_inv(30, "FINAL", 8000, [1], date="2026-02-02"), "invoice_number": 9200003},
+    ]
+    out = per_line_amounts(invoices, {1: 10000.0, 2: 20000.0}, {20: [10]})
+    assert out[1]["remaining_eur"] == 2000.0
+    assert out[2]["remaining_eur"] == 17700.0
+
+
+def test_remaining_prefers_the_latest_active_final_and_can_use_archived_finals():
+    invoices = [
+        {**_inv(10, "FINAL", 5000, [1]), "invoice_number": 9200001},
+        {**_inv(20, "FINAL", 8000, [1], date="2026-02-01"), "invoice_number": 9200002},
+        {**_inv(30, "FINAL", 9000, [1, 2], date="2026-02-02"),
+         "invoice_number": 9200003, "archived": True},
+    ]
+    out = per_line_amounts(invoices, {1: 10000.0, 2: 20000.0}, {})
+    assert out[1]["remaining_eur"] == 2000.0
+    assert out[2]["remaining_eur"] == 14000.0

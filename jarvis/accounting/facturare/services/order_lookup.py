@@ -20,34 +20,42 @@ def _covered(inv: dict, line_prices: dict) -> set:
 
 
 def per_line_amounts(invoices: list, line_prices: dict, reversed_map: dict) -> dict:
-    """Per-car ``{line_id: {invoiced_eur, proforma_eur, status}}`` for one anexa.
+    """Per-car invoiced, proforma, remaining EUR and status for one anexa.
 
     ``invoices`` are the anexa's invoice rows; ``line_prices`` is
     ``{line_id: selling_price_eur}``; ``reversed_map`` is
     ``{storno_invoice_id: [reversed_invoice_id, ...]}`` (from
     facturare_invoice_links). INVOICE and FINAL count as invoiced; a STORNO
     reverses the booked amount of the invoices it targets, on that invoice's own
-    track. Amounts floor at 0 and round to cents.
+    track. The remaining amount uses the latest issued FINAL or the sum of
+    issued advances. Amounts floor at 0 and round to cents.
     """
     alloc = anexa_car_allocations(invoices, line_prices)  # PROFORMA/INVOICE/FINAL only
     type_by_id = {inv["id"]: inv["invoice_type"] for inv in invoices}
     invoiced = {lid: 0.0 for lid in line_prices}
     proforma = {lid: 0.0 for lid in line_prices}
 
-    # PROFORMA / INVOICE / FINAL booked amounts (per-car, from the allocation engine).
+    advance_amounts = dict.fromkeys(line_prices, 0.0)
+    latest_finals = {}
     for inv in invoices:
         itype = inv["invoice_type"]
+        shares = alloc.get(inv["id"], {})
+        number = inv.get("invoice_number")
         if itype in ("INVOICE", "FINAL"):
-            for lid, amt in alloc.get(inv["id"], {}).items():
+            final_priority = (not inv.get("archived"), str(inv.get("issued_date") or ""), number)
+            for lid, amt in shares.items():
                 invoiced[lid] = invoiced.get(lid, 0.0) + amt
+                if number is None:
+                    continue
+                if itype == "INVOICE":
+                    advance_amounts[lid] = advance_amounts.get(lid, 0.0) + amt
+                elif lid not in latest_finals or final_priority > latest_finals[lid][0]:
+                    latest_finals[lid] = (final_priority, amt)
         elif itype == "PROFORMA":
-            for lid, amt in alloc.get(inv["id"], {}).items():
+            for lid, amt in shares.items():
                 proforma[lid] = proforma.get(lid, 0.0) + amt
 
-    # Stornos reverse. A LINKED storno (facturare_invoice_links REVERSES) reverses
-    # the booked share of the invoices it targets, only on the lines it covers.
-    # An UNLINKED storno reverses its own total, sliced across its covered lines —
-    # mirroring the Comenzi detail view's fallback.
+    # Stornos affect the net invoiced and proforma totals.
     storno_track = {}
     for inv in sorted((i for i in invoices if i["invoice_type"] == "STORNO"),
                       key=_alloc_order_key):
@@ -78,8 +86,11 @@ def per_line_amounts(invoices: list, line_prices: dict, reversed_map: dict) -> d
     for lid in line_prices:
         inv_e = round(max(invoiced.get(lid, 0.0), 0.0), 2)
         pro_e = round(max(proforma.get(lid, 0.0), 0.0), 2)
+        billed = latest_finals[lid][1] if lid in latest_finals else advance_amounts[lid]
+        remaining = round(max(line_prices[lid] - billed, 0.0), 2)
         status = "INVOICED" if inv_e > 0.005 else ("PROFORMA" if pro_e > 0.005 else "NONE")
-        out[lid] = {"invoiced_eur": inv_e, "proforma_eur": pro_e, "status": status}
+        out[lid] = {"invoiced_eur": inv_e, "proforma_eur": pro_e,
+                    "remaining_eur": remaining, "status": status}
     return out
 
 
@@ -128,11 +139,11 @@ def enrich_orders(repo, state_machine, order_numbers: list) -> dict:
         next_step = state_machine.get_next_actions(anexa_id)
         for r in line_rows:
             value = float(r["selling_price_eur"])
-            a = amounts.get(r["id"], {"invoiced_eur": 0.0, "status": "NONE"})
+            a = amounts.get(r["id"], {"invoiced_eur": 0.0, "remaining_eur": value, "status": "NONE"})
             result[r["nr_comanda"]] = {
                 "car_value_eur": round(value, 2),
                 "advance_invoiced_eur": a["invoiced_eur"],
-                "remaining_to_invoice_eur": round(max(value - a["invoiced_eur"], 0.0), 2),
+                "remaining_to_invoice_eur": round(max(a["remaining_eur"], 0.0), 2),
                 "car_status": a["status"],
                 "next_step": next_step,
             }
