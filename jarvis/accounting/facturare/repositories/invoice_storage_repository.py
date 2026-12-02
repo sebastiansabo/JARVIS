@@ -34,7 +34,9 @@ class InvoiceStorageRepository(BaseRepository):
                    SELECT a.contract_id,
                           COUNT(DISTINCT a.id) AS anexa_count,
                           COUNT(DISTINCT a.id) FILTER (WHERE a.archived) AS archived_anexa_count,
-                          COALESCE(SUM(al.selling_price_eur), 0) AS total_value
+                          COALESCE(SUM(al.selling_price_eur), 0) AS total_value,
+                          array_agg(DISTINCT al.nr_comanda) FILTER (WHERE al.nr_comanda IS NOT NULL AND al.nr_comanda <> '') AS order_numbers,
+                          array_agg(DISTINCT al.vin) FILTER (WHERE al.vin IS NOT NULL AND al.vin <> '') AS vins
                    FROM facturare_anexas a
                    LEFT JOIN facturare_anexa_lines al ON al.anexa_id = a.id
                    GROUP BY a.contract_id
@@ -50,7 +52,9 @@ class InvoiceStorageRepository(BaseRepository):
                       COALESCE(ast.anexa_count, 0) AS anexa_count,
                       COALESCE(ast.archived_anexa_count, 0) AS archived_anexa_count,
                       COALESCE(ast.total_value, 0) AS total_value,
-                      COALESCE(ist.invoiced_total, 0) AS invoiced_total
+                      COALESCE(ist.invoiced_total, 0) AS invoiced_total,
+                      COALESCE(ast.order_numbers, '{}'::text[]) AS order_numbers,
+                      COALESCE(ast.vins, '{}'::text[]) AS vins
                FROM facturare_contracts c
                JOIN companies comp ON comp.id = c.supplier_id
                JOIN crm_clients cl ON cl.id = c.customer_id
