@@ -22,6 +22,24 @@ def test_pick_current_prefers_final_over_invoice_ignores_archived_and_null_date(
     assert _pick_current(docs)["invoice_number"] == 9200939
 
 
+def test_pick_current_uses_archived_when_all_fiscal_docs_archived():
+    # Whole chain archived (anexă archived) must NOT yield empty number/date —
+    # the archived FINAL/INVOICE is still the real fiscal document (order 152875).
+    docs = [
+        {"invoice_number": 9201117, "invoice_type": "INVOICE", "issued_date": date(2026, 4, 23), "archived": True},
+        {"invoice_number": 9202194, "invoice_type": "FINAL", "issued_date": date(2026, 10, 30), "archived": True},
+    ]
+    assert _pick_current(docs)["invoice_number"] == 9202194
+
+
+def test_pick_current_prefers_non_archived_over_archived():
+    docs = [
+        {"invoice_number": 9202194, "invoice_type": "FINAL", "issued_date": date(2026, 10, 30), "archived": True},
+        {"invoice_number": 9200001, "invoice_type": "INVOICE", "issued_date": date(2026, 2, 1), "archived": False},
+    ]
+    assert _pick_current(docs)["invoice_number"] == 9200001  # active invoice wins over archived finală
+
+
 def test_pick_current_none_when_only_proforma_or_storno():
     docs = [{"invoice_number": 206, "invoice_type": "PROFORMA", "issued_date": date(2025, 10, 29), "archived": False}]
     assert _pick_current(docs) is None

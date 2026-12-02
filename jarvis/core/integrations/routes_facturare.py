@@ -45,16 +45,19 @@ def _iso(value):
 
 
 def _pick_current(documents: list):
-    """Pick the live fiscal invoice from a document chain: the latest non-archived
-    ``FINAL``, else the latest non-archived ``INVOICE``. ``documents`` are rows
-    that actually have an invoice. Returns the chosen row, or None."""
-    fiscal = [d for d in documents
-              if d.get("invoice_type") in _FISCAL_TYPES and not d.get("archived")]
+    """Pick the live fiscal invoice from a document chain: the latest ``FINAL``,
+    else the latest ``INVOICE``. Archived is a *preference*, not an exclusion — a
+    non-archived invoice wins, but when the whole chain is archived (the anexă was
+    archived) the archived FINAL/INVOICE is still the real fiscal document, so its
+    number/date are surfaced rather than left blank (order 152875). ``documents``
+    are rows that actually have an invoice. Returns the chosen row, or None."""
+    fiscal = [d for d in documents if d.get("invoice_type") in _FISCAL_TYPES]
     if not fiscal:
         return None
-    # Sort in the string domain — ISO dates sort chronologically and "" (missing
-    # date) sorts before any real date, so date/None/str mix never raises.
+    # Prefer non-archived; then latest ISO date (string domain, "" sorts first so a
+    # null date never raises); then FINAL over INVOICE; then invoice number.
     return max(fiscal, key=lambda d: (
+        0 if d.get("archived") else 1,
         _iso(d.get("issued_date")) or "",
         1 if d.get("invoice_type") == "FINAL" else 0,
         d.get("invoice_number") or 0,
