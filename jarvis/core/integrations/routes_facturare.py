@@ -18,6 +18,9 @@ from core.integrations import integrations_bp
 from core.integrations.routes import _has_business_control_access, _audit
 from core.utils.api_helpers import error_response, RateLimiter
 from core.integrations.facturare_lookup_repository import FacturareLookupRepository
+from accounting.facturare.repositories.invoice_storage_repository import InvoiceStorageRepository
+from accounting.facturare.services.invoice_state_machine import InvoiceStateMachine
+from accounting.facturare.services.order_lookup import enrich_orders
 
 # Defense-in-depth throttle (per authenticated principal), mirroring the
 # business-control endpoints' own limiter.
@@ -27,6 +30,8 @@ _RATE_WINDOW_SECONDS = 60
 _MAX_ORDERS = 1000
 
 _repo = FacturareLookupRepository()
+_fact_repo = InvoiceStorageRepository()
+_sm = InvoiceStateMachine(_fact_repo)
 
 # Only these document types count as an issued fiscal invoice (the summary).
 _FISCAL_TYPES = {"FINAL", "INVOICE"}
@@ -148,5 +153,10 @@ def facturare_invoices_lookup():
 
     rows = _repo.by_order_numbers(orders)
     results, not_found = _build_results(orders, rows)
+    # Enrich each order with car value / advance invoiced / remaining / status /
+    # next step, computed by the facturare module's own allocation + state machine.
+    enrichment = enrich_orders(_fact_repo, _sm, orders)
+    for r in results:
+        r.update(enrichment.get(r["nr_comanda"], {}))
     _audit('business_control.facturare_lookup', current_user, f'{len(orders)} orders', True)
     return jsonify({'success': True, 'results': results, 'not_found': not_found})
