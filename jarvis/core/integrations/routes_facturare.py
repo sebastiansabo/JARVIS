@@ -20,7 +20,7 @@ from core.utils.api_helpers import error_response, RateLimiter
 from core.integrations.facturare_lookup_repository import FacturareLookupRepository
 from accounting.facturare.repositories.invoice_storage_repository import InvoiceStorageRepository
 from accounting.facturare.services.invoice_state_machine import InvoiceStateMachine
-from accounting.facturare.services.order_lookup import enrich_orders
+from accounting.facturare.services.order_lookup import enrich_orders, fiscal_invoice_priority
 
 # Defense-in-depth throttle (per authenticated principal), mirroring the
 # business-control endpoints' own limiter.
@@ -45,23 +45,10 @@ def _iso(value):
 
 
 def _pick_current(documents: list):
-    """Pick the live fiscal invoice from a document chain: the latest ``FINAL``,
-    else the latest ``INVOICE``. Archived is a *preference*, not an exclusion — a
-    non-archived invoice wins, but when the whole chain is archived (the anexă was
-    archived) the archived FINAL/INVOICE is still the real fiscal document, so its
-    number/date are surfaced rather than left blank (order 152875). ``documents``
-    are rows that actually have an invoice. Returns the chosen row, or None."""
+    """Pick a FINAL before considering advances. Within a type, prefer an
+    active document, then compare dates and invoice numbers."""
     fiscal = [d for d in documents if d.get("invoice_type") in _FISCAL_TYPES]
-    if not fiscal:
-        return None
-    # Prefer non-archived; then latest ISO date (string domain, "" sorts first so a
-    # null date never raises); then FINAL over INVOICE; then invoice number.
-    return max(fiscal, key=lambda d: (
-        0 if d.get("archived") else 1,
-        _iso(d.get("issued_date")) or "",
-        1 if d.get("invoice_type") == "FINAL" else 0,
-        d.get("invoice_number") or 0,
-    ))
+    return max(fiscal, key=fiscal_invoice_priority, default=None)
 
 
 def _document(row: dict) -> dict:

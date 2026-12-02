@@ -32,12 +32,12 @@ def test_pick_current_uses_archived_when_all_fiscal_docs_archived():
     assert _pick_current(docs)["invoice_number"] == 9202194
 
 
-def test_pick_current_prefers_non_archived_over_archived():
+def test_pick_current_prefers_an_archived_final_over_a_newer_active_advance():
     docs = [
         {"invoice_number": 9202194, "invoice_type": "FINAL", "issued_date": date(2026, 10, 30), "archived": True},
-        {"invoice_number": 9200001, "invoice_type": "INVOICE", "issued_date": date(2026, 2, 1), "archived": False},
+        {"invoice_number": 9202299, "invoice_type": "INVOICE", "issued_date": date(2026, 11, 1), "archived": False},
     ]
-    assert _pick_current(docs)["invoice_number"] == 9200001  # active invoice wins over archived finală
+    assert _pick_current(docs)["invoice_number"] == 9202194
 
 
 def test_pick_current_none_when_only_proforma_or_storno():
