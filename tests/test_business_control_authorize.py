@@ -482,3 +482,39 @@ def test_company_directory_rejects_wrong_or_inactive_company():
     repo.return_value.list_company_access_candidates.assert_not_called()
     (status, _), _ = _call_directory(_make_user(can_access_settings=True), [], active=False)
     assert status == 403
+
+
+def _call_advisor_directory(caller, users, company=101, query='marius', active=True):
+    from core.integrations import routes as bc
+    repo = MagicMock()
+    repo.return_value.list_active_companies.return_value = [{'id': 101, 'company': 'A'}] if active else []
+    repo.return_value.search_active_company_users.return_value = users
+    path = f'/api/integrations/business-control/admin/advisor-users?company_id={company}&q={query}'
+    with _app().test_request_context(path):
+        with patch(f'{_HELPERS}.current_user', caller), patch(f'{_ROUTES}.current_user', caller), \
+             patch(f'{_ROUTES}.IntegrationsRepository', repo):
+            result = _normalize(bc.bc_admin_advisor_users())
+    return result, repo
+
+
+def test_advisor_directory_includes_active_company_users_without_bc_access():
+    users = [dict(id=72, email='marius@example.com', name='Marius Pop')]
+    (status, body), repo = _call_advisor_directory(
+        _make_user(can_access_settings=True), users, query='Marius Pop')
+    assert status == 200
+    assert body == {'success': True, 'company_id': 101, 'users': [
+        {'id': 72, 'email': 'marius@example.com', 'full_name': 'Marius Pop'}]}
+    repo.return_value.search_active_company_users.assert_called_once_with(101, 'Marius Pop', 20)
+
+
+@pytest.mark.parametrize('caller', [_make_user(), _make_user(can_access_settings=True, is_active=False)])
+def test_advisor_directory_requires_active_admin(caller):
+    (status, _), repo = _call_advisor_directory(caller, [])
+    assert status == 403
+    repo.return_value.search_active_company_users.assert_not_called()
+
+
+def test_advisor_directory_rejects_other_company():
+    (status, _), repo = _call_advisor_directory(_make_user(can_access_settings=True), [], company=202)
+    assert status == 403
+    repo.return_value.search_active_company_users.assert_not_called()

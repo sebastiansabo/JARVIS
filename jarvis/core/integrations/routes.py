@@ -322,3 +322,35 @@ def bc_admin_company_users():
     response = jsonify({'success': True, 'company_id': company_id, 'users': users})
     response.headers['Cache-Control'] = 'no-store'
     return response
+
+
+@integrations_bp.route('/api/integrations/business-control/admin/advisor-users', methods=['GET'])
+@admin_required
+def bc_admin_advisor_users():
+    """Active company users for advisor mapping, regardless of Alpha access.
+
+    Kept separate from ``admin/users`` so the Alpha permission matrix continues
+    to receive only identities that can actually authenticate into Alpha.
+    """
+    if not getattr(current_user, 'is_active', False):
+        return error_response('Permission denied', 403)
+    throttled = _throttle('directory')
+    if throttled:
+        return throttled
+    raw = request.args.get('company_id', '')
+    if not raw.isdigit() or int(raw) <= 0:
+        return error_response('company_id must be a positive integer', 400)
+    company_id = int(raw)
+    tenants, _, _ = _eligible_companies(current_user)
+    if not any(t['company_id'] == company_id for t in tenants):
+        return _tenant_denied()
+    query = request.args.get('q', '').strip()[:100]
+    users = IntegrationsRepository().search_active_company_users(company_id, query, 20)
+    response = jsonify({
+        'success': True,
+        'company_id': company_id,
+        'users': [{'id': user['id'], 'email': user.get('email') or '',
+                   'full_name': user.get('name') or ''} for user in users],
+    })
+    response.headers['Cache-Control'] = 'no-store'
+    return response
