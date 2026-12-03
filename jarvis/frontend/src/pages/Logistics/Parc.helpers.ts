@@ -123,3 +123,25 @@ export function extractErrorMessage(err: unknown): string {
   }
   return 'A apărut o eroare necunoscută.'
 }
+
+// ── Register next-task + doc-expiry column helpers ──
+
+/** "<action> · <zi lună>" for the register's "Următorul task" column, or "—". */
+export function nextTaskLabel(nextTask: ParcVehicleRow['next_task']): string {
+  if (!nextTask || !nextTask.action) return '—'
+  if (!nextTask.due_at) return nextTask.action
+  const d = new Date(nextTask.due_at)
+  const when = Number.isNaN(d.getTime())
+    ? nextTask.due_at
+    : d.toLocaleDateString('ro-RO', { day: '2-digit', month: 'short' })
+  return `${nextTask.action} · ${when}`
+}
+
+/** Badge for the register's document-expiry column, or null when nothing expires. */
+export function docAlertBadge(
+  status: ParcVehicleRow['doc_alert'],
+): { label: string; variant: 'destructive' | 'secondary' } | null {
+  if (status === 'expired') return { label: 'Document expirat', variant: 'destructive' }
+  if (status === 'expiring') return { label: 'Document expiră', variant: 'secondary' }
+  return null
+}

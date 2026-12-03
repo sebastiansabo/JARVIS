@@ -37,6 +37,10 @@ export interface ParcVehicleRow {
   vin: string | null
   location_id: number | null
   position_id: number | null
+  /** Soonest non-finalized task with a due date, or null. */
+  next_task: { action: string | null; due_at: string | null } | null
+  /** Worst document-expiry status across the car's documents. */
+  doc_alert: 'none' | 'expiring' | 'expired'
 }
 
 export type ParcSortDir = 'asc' | 'desc'

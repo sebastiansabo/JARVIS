@@ -33,6 +33,8 @@ import {
   nextSort,
   distinctLocationOptions,
   extractErrorMessage,
+  nextTaskLabel,
+  docAlertBadge,
   type ParcFiltersState,
 } from './Parc.helpers'
 
@@ -235,6 +237,8 @@ export function ParcList() {
                     </span>
                   </TableHead>
                 ))}
+                <TableHead>Următorul task</TableHead>
+                <TableHead>Documente</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -260,6 +264,15 @@ export function ParcList() {
                     </Badge>
                   </TableCell>
                   <TableCell className="font-mono text-xs">{row.vin || '—'}</TableCell>
+                  <TableCell className="whitespace-nowrap text-sm text-muted-foreground">
+                    {nextTaskLabel(row.next_task)}
+                  </TableCell>
+                  <TableCell>
+                    {(() => {
+                      const b = docAlertBadge(row.doc_alert)
+                      return b ? <Badge variant={b.variant}>{b.label}</Badge> : <span className="text-muted-foreground">—</span>
+                    })()}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>

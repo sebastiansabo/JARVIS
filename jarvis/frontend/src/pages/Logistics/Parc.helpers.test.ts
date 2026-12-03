@@ -125,3 +125,29 @@ describe('extractErrorMessage', () => {
     expect(extractErrorMessage(null)).toBe('A apărut o eroare necunoscută.')
   })
 })
+
+// ── register next-task + doc-expiry columns ──
+import { nextTaskLabel, docAlertBadge } from './Parc.helpers'
+
+describe('nextTaskLabel', () => {
+  it('formats the next planned task action + date', () => {
+    expect(nextTaskLabel({ action: 'Programare RAR', due_at: '2026-12-05T09:00:00' })).toContain('Programare RAR')
+  })
+  it('returns — when there is no next task', () => {
+    expect(nextTaskLabel(null)).toBe('—')
+  })
+})
+
+describe('docAlertBadge', () => {
+  it('expired → an "expirat" destructive badge', () => {
+    const b = docAlertBadge('expired')
+    expect(b?.label).toMatch(/expirat/i)
+    expect(b?.variant).toBe('destructive')
+  })
+  it('expiring → a warning badge', () => {
+    expect(docAlertBadge('expiring')?.label).toMatch(/expir/i)
+  })
+  it('none → null (no badge)', () => {
+    expect(docAlertBadge('none')).toBeNull()
+  })
+})
