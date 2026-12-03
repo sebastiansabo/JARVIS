@@ -256,6 +256,9 @@ def create_schema_logistics(conn, cursor):
         )
     ''')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lvdoc_vehicle ON logistics_vehicle_documents(vehicle_id)')
+    # Optional expiry date (ITP/RCA/rovinietă…) — drives the Fișă badge, the
+    # register doc-alert column, and the daily expiry email.
+    cursor.execute('ALTER TABLE logistics_vehicle_documents ADD COLUMN IF NOT EXISTS expires_on DATE')
 
     # ── Permission column on roles table: can_access_logistics ──
     # Mirrors carpark's `roles` column pattern (schema_carpark.py) EXACTLY.

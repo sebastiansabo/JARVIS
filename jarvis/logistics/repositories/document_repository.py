@@ -10,7 +10,7 @@ from core.base_repository import BaseRepository
 
 DOCUMENT_FIELDS = {
     'vehicle_id', 'company_id', 'document_type', 'title',
-    'file_url', 'mime_type', 'file_size', 'uploaded_by',
+    'file_url', 'mime_type', 'file_size', 'uploaded_by', 'expires_on',
 }
 
 

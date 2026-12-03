@@ -83,6 +83,18 @@ def test_document_link_mode_create_and_aggregate_presigned(app, monkeypatch, req
     assert doc['file_url'] == 'https://drive.example/talon'
 
 
+def test_document_expires_on_persisted_and_in_aggregate(app, monkeypatch, require_real_db, logistics_cleanup):
+    vid = _seed_vehicle()
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    r = client.post(f'/api/logistics/vehicles/{vid}/documents', json={
+        'document_type': 'itp', 'title': 'ITP', 'file_url': 'https://drive.example/itp',
+        'expires_on': '2027-01-15',
+    })
+    assert r.status_code == 201
+    detail = build_vehicle_detail(vid)
+    assert detail['logistics_documents'][0]['expires_on'] == '2027-01-15'
+
+
 def test_document_upload_mode_stores_spaces_key(app, monkeypatch, require_real_db, logistics_cleanup):
     import logistics.routes.documents as docs_routes
     monkeypatch.setattr(docs_routes.spaces_service, 'is_enabled', lambda: True)

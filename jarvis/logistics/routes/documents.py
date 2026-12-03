@@ -63,6 +63,7 @@ def upload_vehicle_document(vehicle_id):
                 'document_type': document_type, 'title': request.form.get('title'),
                 'file_url': key, 'mime_type': uploaded.mimetype, 'file_size': len(data),
                 'uploaded_by': getattr(current_user, 'id', None),
+                'expires_on': request.form.get('expires_on') or None,
             })
         except Exception as e:
             # Orphan guard: the object is in Spaces but the row failed — remove it.
@@ -89,6 +90,7 @@ def upload_vehicle_document(vehicle_id):
             'document_type': body.get('document_type'), 'title': body.get('title'),
             'file_url': body.get('file_url'), 'mime_type': body.get('mime_type'),
             'uploaded_by': getattr(current_user, 'id', None),
+            'expires_on': body.get('expires_on'),
         })
         return jsonify({'document': doc}), 201
     except ValueError as e:
