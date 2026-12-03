@@ -353,6 +353,87 @@ export interface SimulateIntakeResult {
   event: Record<string, unknown>
 }
 
+// ── Fișa mașinii (vehicle detail) ──
+// The detail endpoint returns the RAW logistics_vehicles row (order_ref/model/
+// plate…, not ParcVehicleRow's projected comanda/vehicul names) + resolved
+// location_name/position_code, plus history/tasks/checklist/îngrijire and a
+// read-only CarPark `carpark` section matched by VIN.
+
+export interface FisaVehicle {
+  id: number
+  order_ref: string
+  vin: string | null
+  model: string | null
+  plate: string | null
+  destinatie: string | null
+  etapa_parc: string
+  predare: string
+  eta: string | null
+  arrived_at: string | null
+  location_id: number | null
+  position_id: number | null
+  location_name: string | null
+  position_code: string | null
+  company_id: number | null
+}
+
+export interface FisaHistoryRow {
+  id: number
+  event_type: string
+  old_value: unknown
+  new_value: unknown
+  actor: string | null
+  created_at: string
+}
+
+export interface FisaTask {
+  id: number
+  action: string | null
+  type: string
+  status: string
+  assignee: string | null
+  due_at: string | null
+}
+
+export interface FisaChecklist {
+  destinatie: string
+  items: unknown[]
+}
+
+export interface FisaCostLine {
+  id: number
+  cost_type: string
+  description: string | null
+  currency: string | null
+  planned_amount: number | null
+  spent_amount?: number | null
+}
+
+export interface FisaDocument {
+  id: number
+  document_type: string
+  title: string | null
+  file_url: string | null
+  mime_type: string | null
+}
+
+export interface FisaCarpark {
+  matched: boolean
+  vin: string | null
+  carpark_vehicle_id?: number
+  costs: FisaCostLine[]
+  documents: FisaDocument[]
+}
+
+export interface VehicleDetail {
+  vehicle: FisaVehicle
+  history: FisaHistoryRow[]
+  tasks: FisaTask[]
+  care: FisaTask[]
+  checklist: FisaChecklist | null
+  carpark: FisaCarpark
+}
+
 export const logisticsApi = {
   // `scope` is the tenant switcher: a company id, 'all' (Toate Companiile),
   // or omitted/null -> the backend falls back to current_user's own company
@@ -404,6 +485,13 @@ export const logisticsApi = {
   // org-responsable companies (Admin: all). See
   // jarvis/logistics/routes/vehicles.py::list_companies.
   getCompanies: () => api.get<{ companies: LogisticsCompany[] }>('/api/logistics/companies'),
+
+  // Fișa mașinii — one vehicle's full detail. See
+  // jarvis/logistics/routes/vehicles.py::get_vehicle_detail (company-scoped;
+  // 403/404). The caller resolves tenant scope server-side from the vehicle's
+  // own company, so no scope param here.
+  getVehicleDetail: (id: number) =>
+    api.get<VehicleDetail>(`/api/logistics/vehicles/${id}`),
 
   // See jarvis/logistics/routes/tasks.py::create_task_route -- the backend
   // 403s if vehicle_id doesn't belong to the caller's own company.
