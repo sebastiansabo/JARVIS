@@ -103,6 +103,14 @@ export default function ChannelSettings({ channel, onBack }: Props) {
     }
   }
 
+  const forcedChannels = channel.forced_channels ?? []
+  const toggleForced = (surface: 'in_app' | 'push' | 'email' | 'sms', enabled: boolean) => {
+    const next = enabled
+      ? [...forcedChannels, surface]
+      : forcedChannels.filter(s => s !== surface)
+    updateSettings.mutate({ forced_channels: next })
+  }
+
   const admins = members.filter(m => m.role === 'admin')
   const moderators = members.filter(m => m.role === 'moderator')
   const regularMembers = members.filter(m => m.role === 'member')
@@ -210,6 +218,47 @@ export default function ChannelSettings({ channel, onBack }: Props) {
               <SelectItem value="mute">Mute</SelectItem>
             </SelectContent>
           </Select>
+        </div>
+      </div>
+
+      {/* Forced delivery */}
+      <div className="rounded-lg border p-4 space-y-4">
+        <h3 className="text-sm font-semibold">Livrare forțată</h3>
+        <p className="text-xs text-muted-foreground">
+          Mesajele din acest canal se trimit pe canalele bifate chiar dacă membrii le-au dezactivat din
+          preferințe. Push respectă orele de liniște; în app/email/SMS se trimit mereu. SMS se taxează.
+        </p>
+        <div className="flex items-center justify-between">
+          <Label className="text-sm">În app</Label>
+          <Switch
+            aria-label="În app"
+            checked={forcedChannels.includes('in_app')}
+            onCheckedChange={(v) => toggleForced('in_app', v)}
+          />
+        </div>
+        <div className="flex items-center justify-between">
+          <Label className="text-sm">Push</Label>
+          <Switch
+            aria-label="Push"
+            checked={forcedChannels.includes('push')}
+            onCheckedChange={(v) => toggleForced('push', v)}
+          />
+        </div>
+        <div className="flex items-center justify-between">
+          <Label className="text-sm">Email</Label>
+          <Switch
+            aria-label="Email"
+            checked={forcedChannels.includes('email')}
+            onCheckedChange={(v) => toggleForced('email', v)}
+          />
+        </div>
+        <div className="flex items-center justify-between">
+          <Label className="text-sm">SMS</Label>
+          <Switch
+            aria-label="SMS"
+            checked={forcedChannels.includes('sms')}
+            onCheckedChange={(v) => toggleForced('sms', v)}
+          />
         </div>
       </div>
 

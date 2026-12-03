@@ -9,6 +9,7 @@ export interface DigestChannel {
   allow_images: boolean
   auto_delete_days: number | null
   notify_mode: 'all' | 'mentions_polls' | 'mute'
+  forced_channels: ('in_app' | 'push' | 'email' | 'sms')[]
   created_by: number
   created_by_name: string
   member_count: number

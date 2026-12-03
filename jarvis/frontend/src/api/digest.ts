@@ -58,6 +58,7 @@ export const digestApi = {
     auto_delete_days: number | null
     notify_mode: string
     avatar_url: string | null
+    forced_channels: ('in_app' | 'push' | 'email' | 'sms')[]
   }>) =>
     api.put<ApiResponse<DigestChannel>>(`/api/chat/channels/${channelId}/settings`, settings),
 
