@@ -162,6 +162,16 @@ class ChatRepository(BaseRepository):
             DELETE FROM digest_channel_members WHERE channel_id = %s AND user_id = %s
         ''', (channel_id, user_id))
 
+    def get_active_channel_member_ids(self, channel_id):
+        """user_ids of active, non-ghost members — the forced-delivery
+        broadcast audience (bypasses mute/notify_mode/post-type branching)."""
+        rows = self.query_all('''
+            SELECT m.user_id FROM digest_channel_members m
+            JOIN users u ON u.id = m.user_id
+            WHERE m.channel_id = %s AND u.is_active AND NOT COALESCE(u.is_ghost, FALSE)
+        ''', (channel_id,))
+        return [r['user_id'] for r in rows]
+
     def is_member(self, channel_id, user_id):
         row = self.query_one('''
             SELECT 1 FROM digest_channel_members WHERE channel_id = %s AND user_id = %s

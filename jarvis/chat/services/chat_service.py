@@ -211,6 +211,25 @@ class ChatService:
         if not channel:
             return
 
+        # Forced-delivery channels bypass mute/notify_mode/post-type branching
+        # entirely — forcing wins, so this check runs BEFORE the mute return.
+        forced = set(channel.get('forced_channels') or [])
+        if forced:
+            push_data = {'channel_id': str(channel_id), 'type': 'digest'}
+            targets = set(_repo.get_active_channel_member_ids(channel_id)) - {user_id}
+            if targets:
+                notify_with_push(
+                    list(targets),
+                    (author_name if channel.get('is_direct') else f'#{channel["name"]}'),
+                    message=f'{author_name}: {content[:120]}',
+                    link=f'/app/digest?channel={channel_id}',
+                    entity_type='digest_post', entity_id=post['id'],
+                    push_data=push_data,
+                    category='chat',
+                    force_channels=forced,
+                )
+            return
+
         notify_mode = channel.get('notify_mode', 'all')
         if notify_mode == 'mute':
             return
