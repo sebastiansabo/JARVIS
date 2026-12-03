@@ -1,36 +1,36 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { VehicleDetail as VehicleDetailData } from '@/api/logistics'
 
-const { getVehicleDetail } = vi.hoisted(() => ({ getVehicleDetail: vi.fn() }))
-vi.mock('@/api/logistics', () => ({ logisticsApi: { getVehicleDetail } }))
+const { getVehicleDetail, createCareTask, addCost, deleteCost, uploadDocument, deleteDocument } = vi.hoisted(() => ({
+  getVehicleDetail: vi.fn(), createCareTask: vi.fn(), addCost: vi.fn(),
+  deleteCost: vi.fn(), uploadDocument: vi.fn(), deleteDocument: vi.fn(),
+}))
+vi.mock('@/api/logistics', () => ({
+  logisticsApi: { getVehicleDetail, createCareTask, addCost, deleteCost, uploadDocument, deleteDocument },
+}))
 
 import VehicleDetail from './VehicleDetail'
 
 function detailFixture(overrides: Partial<VehicleDetailData> = {}): VehicleDetailData {
   return {
     vehicle: {
-      id: 5, order_ref: 'AW-1203', vin: 'WAUZZZ8V1FA000001', model: 'Audi A4',
-      plate: 'B-123-ABC', destinatie: 'AAP', etapa_parc: 'Expunere',
-      predare: 'Pregătit de predare', eta: null, arrived_at: '2026-11-28T10:00:00',
-      location_id: 1, position_id: 2, location_name: 'Calea Turzii',
-      position_code: 'A-02', company_id: 11,
+      id: 5, order_ref: 'AW-2418', vin: null, model: 'Audi Q5', plate: null,
+      destinatie: 'Intern', etapa_parc: 'În tranzit', predare: 'În așteptare',
+      eta: '2026-11-27T09:30:00', arrived_at: null, location_id: 1, position_id: null,
+      location_name: 'Calea Turzii', position_code: null, company_id: 11,
+      confirmed_fields: {}, updated_at: '2026-11-27T07:50:00',
     },
-    history: [{
-      id: 1, event_type: 'reception_confirmed', old_value: null,
-      new_value: { bay: 'A-02' }, actor: 'intake:jarvis-alpha',
-      created_at: '2026-11-28T09:00:00',
-    }],
-    tasks: [{ id: 1, action: 'Recepție programată', type: 'Recepție', status: 'De făcut', assignee: 'Logistică', due_at: null }],
-    care: [{ id: 2, action: 'Verificare baterie 12V', type: 'Îngrijire', status: 'În lucru', assignee: 'Service', due_at: null }],
-    checklist: { destinatie: 'AAP', items: ['Inspecție PDI', 'Documente de livrare'] },
-    carpark: {
-      matched: true, vin: 'WAUZZZ8V1FA000001', carpark_vehicle_id: 9,
-      costs: [{ id: 1, cost_type: 'transport', description: null, currency: 'EUR', planned_amount: 1500 }],
-      documents: [{ id: 1, document_type: 'talon', title: 'Talon', file_url: 'https://drive.example/talon', mime_type: 'application/pdf' }],
-    },
+    history: [{ id: 1, event_type: 'created', old_value: null, new_value: null, actor: 'intake:jarvis-alpha', created_at: '2026-11-27T07:50:00' }],
+    tasks: [{ id: 1, action: 'Recepționează mașina', type: 'Recepție', status: 'În lucru', assignee: 'Logistică', due_at: null }],
+    care: [],
+    checklist: { destinatie: 'Intern', items: ['Inspecție PDI'] },
+    carpark: { matched: false, vin: null, costs: [], documents: [] },
+    logistics_costs: [{ id: 10, cost_type: 'transport', description: null, amount: 1500, currency: 'EUR', incurred_on: null, created_at: '2026-11-27T08:00:00' }],
+    logistics_documents: [{ id: 20, document_type: 'talon', title: 'Talon', file_url: 'https://drive.example/talon', mime_type: 'application/pdf', created_at: '2026-11-27T08:00:00' }],
+    can_write: true,
     ...overrides,
   }
 }
@@ -40,41 +40,51 @@ function renderDetail() {
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={['/app/service/parc/5']}>
-        <Routes>
-          <Route path="/app/service/parc/:id" element={<VehicleDetail />} />
-        </Routes>
+        <Routes><Route path="/app/service/parc/:id" element={<VehicleDetail />} /></Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   )
 }
 
-beforeEach(() => getVehicleDetail.mockReset())
+beforeEach(() => {
+  for (const fn of [getVehicleDetail, createCareTask, addCost, deleteCost, uploadDocument, deleteDocument]) fn.mockReset()
+  createCareTask.mockResolvedValue({})
+  addCost.mockResolvedValue({ cost: {} })
+})
 
-describe('VehicleDetail (Fișa mașinii)', () => {
-  it('shows identity, the Istoric timeline, and links Documente to the presigned file', async () => {
+describe('VehicleDetail v2 (Fișa mașinii)', () => {
+  it('shows the identity header + Etapă Parc status card', async () => {
     getVehicleDetail.mockResolvedValue(detailFixture())
     renderDetail()
+    expect(await screen.findByText('Audi Q5')).toBeInTheDocument()
+    expect(screen.getByText('În tranzit')).toBeInTheDocument()
+  })
 
-    // identity header
-    expect(await screen.findByText('Audi A4')).toBeInTheDocument()
-    expect(screen.getByText(/B-123-ABC/)).toBeInTheDocument()
-    // Istoric tab (default) renders the Romanian event label, not the raw type
-    expect(screen.getByText('Recepție confirmată')).toBeInTheDocument()
-
-    // switch to Documente -> the doc is a link to its file_url
-    fireEvent.mouseDown(screen.getByRole('tab', { name: /Documente/ }))
-    const link = await screen.findByRole('link', { name: /Talon/ })
+  it('shows the logistics cost + document on the Sinteză overview', async () => {
+    getVehicleDetail.mockResolvedValue(detailFixture())
+    renderDetail()
+    await screen.findByText('Audi Q5')
+    expect(screen.getByText(/1500/)).toBeInTheDocument()
+    const link = screen.getByRole('link', { name: /Talon/ })
     expect(link).toHaveAttribute('href', 'https://drive.example/talon')
   })
 
-  it('shows an empty state in Costuri when the car has no CarPark match', async () => {
-    getVehicleDetail.mockResolvedValue(detailFixture({
-      carpark: { matched: false, vin: null, costs: [], documents: [] },
-    }))
+  it('shows add affordances when can_write, and calls addCost on submit', async () => {
+    getVehicleDetail.mockResolvedValue(detailFixture())
     renderDetail()
+    await screen.findByText('Audi Q5')
+    fireEvent.click(screen.getByRole('button', { name: /Adaugă cost/ }))
+    fireEvent.change(await screen.findByLabelText(/Tip cost/), { target: { value: 'transport' } })
+    fireEvent.change(screen.getByLabelText(/Sumă/), { target: { value: '250' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Adaugă$/ }))
+    await waitFor(() => expect(addCost).toHaveBeenCalledWith(5, expect.objectContaining({ cost_type: 'transport', amount: 250 })))
+  })
 
-    expect(await screen.findByText('Audi A4')).toBeInTheDocument()
-    fireEvent.mouseDown(screen.getByRole('tab', { name: /Costuri/ }))
-    expect(await screen.findByText(/VIN neconfirmat|Fără date CarPark/)).toBeInTheDocument()
+  it('hides add affordances when not can_write', async () => {
+    getVehicleDetail.mockResolvedValue(detailFixture({ can_write: false }))
+    renderDetail()
+    await screen.findByText('Audi Q5')
+    expect(screen.queryByRole('button', { name: /Adaugă cost/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Încarcă document/ })).not.toBeInTheDocument()
   })
 })

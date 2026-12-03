@@ -375,6 +375,10 @@ export interface FisaVehicle {
   location_name: string | null
   position_code: string | null
   company_id: number | null
+  /** Human-confirmed reception fields (keys/condition/bay…) — drives the
+   * "Custodie și predare" card. */
+  confirmed_fields?: Record<string, unknown> | null
+  updated_at?: string | null
 }
 
 export interface FisaHistoryRow {
@@ -425,6 +429,27 @@ export interface FisaCarpark {
   documents: FisaDocument[]
 }
 
+/** A logistics-own cost line (editable), vs the read-only CarPark FisaCostLine. */
+export interface LogisticsCost {
+  id: number
+  cost_type: string
+  description: string | null
+  amount: number | null
+  currency: string | null
+  incurred_on: string | null
+  created_at: string
+}
+
+/** A logistics-own document (editable), file_url presigned for display. */
+export interface LogisticsDocument {
+  id: number
+  document_type: string
+  title: string | null
+  file_url: string | null
+  mime_type: string | null
+  created_at: string
+}
+
 export interface VehicleDetail {
   vehicle: FisaVehicle
   history: FisaHistoryRow[]
@@ -432,6 +457,21 @@ export interface VehicleDetail {
   care: FisaTask[]
   checklist: FisaChecklist | null
   carpark: FisaCarpark
+  logistics_costs: LogisticsCost[]
+  logistics_documents: LogisticsDocument[]
+  /** true only when the car is the caller's own company — drives whether the
+   * add/upload affordances show (cross-company views are read-only). */
+  can_write: boolean
+}
+
+export type CareTaskMode = 'done' | 'schedule'
+
+export interface AddCostPayload {
+  cost_type: string
+  amount?: number
+  currency?: string
+  description?: string
+  incurred_on?: string
 }
 
 export const logisticsApi = {
@@ -492,6 +532,35 @@ export const logisticsApi = {
   // own company, so no scope param here.
   getVehicleDetail: (id: number) =>
     api.get<VehicleDetail>(`/api/logistics/vehicles/${id}`),
+
+  // Fișa → Îngrijire "Adaugă îngrijire": log a done measurement (Finalizat +
+  // measured_result) or schedule a future care to-do (De făcut + due_at).
+  createCareTask: (
+    vehicleId: number,
+    opts: { action: string; mode: CareTaskMode; measured?: { value: number; unit: string }; dueAt?: string; assignee?: string },
+  ) =>
+    api.post<{ task: unknown }>('/api/logistics/tasks', {
+      vehicle_id: vehicleId,
+      action: opts.action,
+      type: 'Îngrijire',
+      assignee: opts.assignee,
+      ...(opts.mode === 'done'
+        ? { status: 'Finalizat', measured_result: opts.measured }
+        : { status: 'De făcut', due_at: opts.dueAt }),
+    }),
+
+  // Fișa → Costuri (logistics-own).
+  addCost: (vehicleId: number, payload: AddCostPayload) =>
+    api.post<{ cost: LogisticsCost }>(`/api/logistics/vehicles/${vehicleId}/costs`, payload),
+  deleteCost: (costId: number) =>
+    api.delete<{ deleted: number }>(`/api/logistics/costs/${costId}`),
+
+  // Fișa → Documente (logistics-own). `form` carries document_type, title and
+  // either a `file` part (→ Spaces) or a `file_url` (external link).
+  uploadDocument: (vehicleId: number, form: FormData) =>
+    api.post<{ document: LogisticsDocument }>(`/api/logistics/vehicles/${vehicleId}/documents`, form),
+  deleteDocument: (docId: number) =>
+    api.delete<{ deleted: number }>(`/api/logistics/documents/${docId}`),
 
   // See jarvis/logistics/routes/tasks.py::create_task_route -- the backend
   // 403s if vehicle_id doesn't belong to the caller's own company.
