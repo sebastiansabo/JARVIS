@@ -19,6 +19,7 @@ from logistics.repositories.location_repository import (
     LocationRepository,
     PositionRepository,
 )
+from logistics.repositories.cost_repository import LogisticsCostRepository
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ def build_core_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
         'tasks': tasks,
         'care': [t for t in tasks if t.get('type') == _CARE_TYPE],
         'checklist': checklist,
+        'logistics_costs': LogisticsCostRepository().list_by_vehicle(vehicle_id),
     }
 
 
