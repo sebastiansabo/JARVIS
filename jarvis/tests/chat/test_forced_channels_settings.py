@@ -39,3 +39,11 @@ def test_empty_list_ok(monkeypatch):
     repo = _FakeRepo()
     _svc(monkeypatch, repo).update_channel_settings(5, {'forced_channels': []})
     assert repo.settings_saved['forced_channels'] == []
+
+
+def test_unhashable_element_rejected_as_value_error(monkeypatch):
+    """A non-string/unhashable element (e.g. request body {"forced_channels": [{}]})
+    must raise ValueError like every other invalid shape — NOT TypeError, which would
+    leak past the route's `except ValueError` and surface as an HTTP 500."""
+    with pytest.raises(ValueError):
+        _svc(monkeypatch, _FakeRepo()).update_channel_settings(5, {'forced_channels': [{}]})
