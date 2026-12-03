@@ -233,6 +233,7 @@ export default function ChannelSettings({ channel, onBack }: Props) {
           <Switch
             aria-label="În app"
             checked={forcedChannels.includes('in_app')}
+            disabled={updateSettings.isPending}
             onCheckedChange={(v) => toggleForced('in_app', v)}
           />
         </div>
@@ -241,6 +242,7 @@ export default function ChannelSettings({ channel, onBack }: Props) {
           <Switch
             aria-label="Push"
             checked={forcedChannels.includes('push')}
+            disabled={updateSettings.isPending}
             onCheckedChange={(v) => toggleForced('push', v)}
           />
         </div>
@@ -249,6 +251,7 @@ export default function ChannelSettings({ channel, onBack }: Props) {
           <Switch
             aria-label="Email"
             checked={forcedChannels.includes('email')}
+            disabled={updateSettings.isPending}
             onCheckedChange={(v) => toggleForced('email', v)}
           />
         </div>
@@ -257,6 +260,7 @@ export default function ChannelSettings({ channel, onBack }: Props) {
           <Switch
             aria-label="SMS"
             checked={forcedChannels.includes('sms')}
+            disabled={updateSettings.isPending}
             onCheckedChange={(v) => toggleForced('sms', v)}
           />
         </div>

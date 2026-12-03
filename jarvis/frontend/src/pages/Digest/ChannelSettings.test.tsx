@@ -55,6 +55,17 @@ describe('ChannelSettings — Livrare forțată', () => {
     )
   })
 
+  it('removing one surface keeps the others (filter does not drop unrelated entries)', async () => {
+    renderSettings(mk({ id: 1, forced_channels: ['push', 'email'] }))
+
+    const emailSwitch = await screen.findByRole('switch', { name: 'Email' })
+    fireEvent.click(emailSwitch)
+
+    await waitFor(() =>
+      expect(digestApi.updateChannelSettings).toHaveBeenCalledWith(1, { forced_channels: ['push'] }),
+    )
+  })
+
   it('reflects existing forced_channels as checked', async () => {
     renderSettings(mk({ forced_channels: ['push', 'email'] }))
 
