@@ -20,6 +20,7 @@ from logistics.repositories.location_repository import (
     PositionRepository,
 )
 from logistics.repositories.cost_repository import LogisticsCostRepository
+from logistics.repositories.document_repository import LogisticsDocumentRepository
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ def build_core_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
         'care': [t for t in tasks if t.get('type') == _CARE_TYPE],
         'checklist': checklist,
         'logistics_costs': LogisticsCostRepository().list_by_vehicle(vehicle_id),
+        'logistics_documents': LogisticsDocumentRepository().list_by_vehicle(vehicle_id),
     }
 
 
@@ -68,6 +70,11 @@ def build_vehicle_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
     detail = build_core_detail(vehicle_id)
     if detail is None:
         return None
+    # Presign the logistics-own documents the same way the CarPark section does
+    # (http(s)/data links pass through _presign unchanged, Spaces keys get signed).
+    for doc in detail['logistics_documents']:
+        if doc.get('file_url'):
+            doc['file_url'] = _presign(doc['file_url'])
     detail['carpark'] = _carpark_section(detail['vehicle'].get('vin'))
     return detail
 
