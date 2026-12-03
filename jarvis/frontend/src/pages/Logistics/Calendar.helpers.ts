@@ -3,6 +3,8 @@
 // (Calendar.helpers.test.ts). No side effects, no API imports -- just plain
 // Date/object mapping over the already-fetched appointment list.
 import type { CalendarAppointment, CreateTaskPayload } from '@/api/logistics'
+import type { TimeGridEvent } from '@/pages/Hub/TimeGrid'
+import { naiveDate } from '@/lib/naiveDate'
 
 /** Midnight-local Date for the day `date` falls on -- strips the
  * time-of-day component so later `setDate()` calendar-field arithmetic
@@ -171,4 +173,110 @@ export function buildCreateTaskPayload(form: NewAppointmentFormState): CreateTas
   const assignee = form.assignee.trim()
   if (assignee) payload.assignee = assignee
   return payload
+}
+
+// ── Zi/Săptămână/Lună view model ──
+// A single `anchor` Date persists across view changes; each helper is a pure
+// function of (view, anchor). Day/week feed the Hub TimeGrid; month feeds a
+// local month grid (MonthCalendar is FoiParcurs-coupled, not reused).
+
+export type CalView = 'day' | 'week' | 'month'
+
+/** The `from`/`to` (YYYY-MM-DD) range the Calendar requests for a view —
+ * day: that day; week: Monday..Sunday; month: 1st..last. */
+export function viewRange(view: CalView, anchor: Date): { from: string; to: string } {
+  if (view === 'day') {
+    const d = toDateParam(anchor)
+    return { from: d, to: d }
+  }
+  if (view === 'week') {
+    const monday = mondayOf(anchor)
+    const sunday = dateOnly(monday)
+    sunday.setDate(sunday.getDate() + 6)
+    return { from: toDateParam(monday), to: toDateParam(sunday) }
+  }
+  const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1)
+  const last = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0)
+  return { from: toDateParam(first), to: toDateParam(last) }
+}
+
+/** Day columns for the TimeGrid: 1 (day), the 7 week days, or [] (month uses
+ * its own grid). */
+export function dayColsFor(view: CalView, anchor: Date): Date[] {
+  if (view === 'day') return [dateOnly(anchor)]
+  if (view === 'week') return weekDates(mondayOf(anchor))
+  return []
+}
+
+/** Move the anchor by one view-unit (day ±1, week ±7, month ±1). Month shift
+ * clamps the day to the target month's length, so e.g. Jan 31 +1 → Feb 28,
+ * never overflowing into March. */
+export function shiftAnchor(view: CalView, anchor: Date, dir: -1 | 1): Date {
+  if (view === 'day') {
+    const d = dateOnly(anchor)
+    d.setDate(d.getDate() + dir)
+    return d
+  }
+  if (view === 'week') {
+    const d = dateOnly(anchor)
+    d.setDate(d.getDate() + dir * 7)
+    return d
+  }
+  const target = new Date(anchor.getFullYear(), anchor.getMonth() + dir, 1)
+  const daysInTarget = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate()
+  target.setDate(Math.min(anchor.getDate(), daysInTarget))
+  return target
+}
+
+/** Header label for the current view/anchor. */
+export function rangeLabel(view: CalView, anchor: Date): string {
+  if (view === 'day') return formatDayHeading(anchor)
+  if (view === 'week') return formatWeekRangeLabel(mondayOf(anchor))
+  return anchor.toLocaleDateString('ro-RO', { month: 'long', year: 'numeric' })
+}
+
+const TYPE_COLORS: Record<string, string> = {
+  'Recepție': 'bg-blue-100 text-blue-700',
+  'Îngrijire': 'bg-amber-100 text-amber-700',
+  'Programare': 'bg-violet-100 text-violet-700',
+  'Documente': 'bg-slate-100 text-slate-700',
+  'Predare': 'bg-emerald-100 text-emerald-700',
+}
+
+/** Tailwind block color for an appointment type (fallback: muted). */
+export function typeColor(type: string): string {
+  return TYPE_COLORS[type] ?? 'bg-muted text-foreground'
+}
+
+/** Map a point-deadline appointment to a TimeGridEvent: a 30-min block at its
+ * due time, or the all-day band (startMin null) when it has no time. */
+export function appointmentToEvent(appt: CalendarAppointment): TimeGridEvent {
+  const d = appt.time ? naiveDate(appt.time) : null
+  const startMin = d ? d.getHours() * 60 + d.getMinutes() : null
+  const endMin = startMin == null ? null : startMin + 30
+  const subtitle = [appt.vehicle_model, appt.order_ref].filter(Boolean).join(' · ')
+  return {
+    id: appt.id,
+    dayKey: appt.day,
+    startMin,
+    endMin,
+    color: typeColor(appt.type),
+    title: appt.title,
+    subtitle: subtitle || undefined,
+    draggable: false,
+  }
+}
+
+/** The 6×7 Monday-first date frame covering `anchor`'s month (leading/trailing
+ * days of adjacent months fill the edges). */
+export function monthGridWeeks(anchor: Date): Date[][] {
+  const first = new Date(anchor.getFullYear(), anchor.getMonth(), 1)
+  const start = mondayOf(first)
+  return Array.from({ length: 6 }, (_, w) =>
+    Array.from({ length: 7 }, (_, i) => {
+      const d = dateOnly(start)
+      d.setDate(d.getDate() + w * 7 + i)
+      return d
+    }),
+  )
 }

@@ -185,3 +185,81 @@ describe('isNewAppointmentFormValid / buildCreateTaskPayload', () => {
     expect('assignee' in payload).toBe(false)
   })
 })
+
+// ── Zi/Săptămână/Lună view helpers ──
+import {
+  viewRange,
+  dayColsFor,
+  shiftAnchor,
+  rangeLabel,
+  appointmentToEvent,
+  monthGridWeeks,
+} from './Calendar.helpers'
+import type { CalendarAppointment } from '@/api/logistics'
+
+const mkAppt = (over: Partial<CalendarAppointment> = {}): CalendarAppointment => ({
+  id: 1, title: 'Recepție AW-1', type: 'Recepție', vehicle_model: 'Audi A4',
+  order_ref: 'AW-1', day: '2026-12-02', time: '2026-12-02T09:30:00', resource: 'Logistică',
+  ...over,
+})
+
+describe('viewRange', () => {
+  it('day → both bounds the same day', () => {
+    expect(viewRange('day', new Date(2026, 11, 15))).toEqual({ from: '2026-12-15', to: '2026-12-15' })
+  })
+  it('week → Monday..Sunday (Wed 2 Dec 2026 → 30 Nov..6 Dec)', () => {
+    expect(viewRange('week', new Date(2026, 11, 2))).toEqual({ from: '2026-11-30', to: '2026-12-06' })
+  })
+  it('month → first..last of month', () => {
+    expect(viewRange('month', new Date(2026, 11, 15))).toEqual({ from: '2026-12-01', to: '2026-12-31' })
+  })
+})
+
+describe('dayColsFor', () => {
+  it('returns 1 (day), 7 (week), 0 (month) columns', () => {
+    expect(dayColsFor('day', new Date(2026, 11, 15))).toHaveLength(1)
+    expect(dayColsFor('week', new Date(2026, 11, 15))).toHaveLength(7)
+    expect(dayColsFor('month', new Date(2026, 11, 15))).toHaveLength(0)
+  })
+})
+
+describe('shiftAnchor', () => {
+  it('day ±1 and week ±7', () => {
+    expect(toDateParam(shiftAnchor('day', new Date(2026, 11, 15), 1))).toBe('2026-12-16')
+    expect(toDateParam(shiftAnchor('week', new Date(2026, 11, 15), -1))).toBe('2026-12-08')
+  })
+  it('month shift never overflows the day (Jan 31 +1 → February, not March)', () => {
+    const next = shiftAnchor('month', new Date(2027, 0, 31), 1)
+    expect(next.getMonth()).toBe(1) // February
+  })
+})
+
+describe('appointmentToEvent', () => {
+  it('maps a timed appointment to startMin/endMin (+30) at its due time', () => {
+    const e = appointmentToEvent(mkAppt())
+    expect(e.dayKey).toBe('2026-12-02')
+    expect(e.startMin).toBe(570) // 09:30
+    expect(e.endMin).toBe(600)
+    expect(e.title).toBe('Recepție AW-1')
+  })
+  it('puts an untimed appointment in the all-day band (startMin null)', () => {
+    expect(appointmentToEvent(mkAppt({ time: null })).startMin).toBeNull()
+  })
+})
+
+describe('monthGridWeeks', () => {
+  it('returns a 6×7 frame that contains the 1st and last of the month', () => {
+    const weeks = monthGridWeeks(new Date(2026, 11, 15))
+    expect(weeks).toHaveLength(6)
+    expect(weeks.every((w) => w.length === 7)).toBe(true)
+    const keys = weeks.flat().map(toDateParam)
+    expect(keys).toContain('2026-12-01')
+    expect(keys).toContain('2026-12-31')
+  })
+})
+
+describe('rangeLabel', () => {
+  it('month → month name + year', () => {
+    expect(rangeLabel('month', new Date(2026, 11, 15)).toLowerCase()).toContain('decembrie')
+  })
+})
