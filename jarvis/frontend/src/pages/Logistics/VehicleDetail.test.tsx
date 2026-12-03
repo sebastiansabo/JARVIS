@@ -4,12 +4,13 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { VehicleDetail as VehicleDetailData } from '@/api/logistics'
 
-const { getVehicleDetail, createCareTask, addCost, deleteCost, uploadDocument, deleteDocument } = vi.hoisted(() => ({
+const { getVehicleDetail, createCareTask, addCost, deleteCost, uploadDocument, deleteDocument, uploadPhoto, deletePhoto, addDamage, deleteDamage } = vi.hoisted(() => ({
   getVehicleDetail: vi.fn(), createCareTask: vi.fn(), addCost: vi.fn(),
   deleteCost: vi.fn(), uploadDocument: vi.fn(), deleteDocument: vi.fn(),
+  uploadPhoto: vi.fn(), deletePhoto: vi.fn(), addDamage: vi.fn(), deleteDamage: vi.fn(),
 }))
 vi.mock('@/api/logistics', () => ({
-  logisticsApi: { getVehicleDetail, createCareTask, addCost, deleteCost, uploadDocument, deleteDocument },
+  logisticsApi: { getVehicleDetail, createCareTask, addCost, deleteCost, uploadDocument, deleteDocument, uploadPhoto, deletePhoto, addDamage, deleteDamage },
 }))
 
 import VehicleDetail from './VehicleDetail'
@@ -30,6 +31,8 @@ function detailFixture(overrides: Partial<VehicleDetailData> = {}): VehicleDetai
     carpark: { matched: false, vin: null, costs: [], documents: [] },
     logistics_costs: [{ id: 10, cost_type: 'transport', description: null, amount: 1500, currency: 'EUR', incurred_on: null, created_at: '2026-11-27T08:00:00' }],
     logistics_documents: [{ id: 20, document_type: 'talon', title: 'Talon', file_url: 'https://drive.example/talon', mime_type: 'application/pdf', expires_on: null, created_at: '2026-11-27T08:00:00' }],
+    logistics_photos: [],
+    logistics_damages: [],
     can_write: true,
     ...overrides,
   }
@@ -99,6 +102,21 @@ describe('VehicleDetail v2 (Fișa mașinii)', () => {
     expect(screen.getByText(/expirat/i)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Încarcă document/ }))
     expect(await screen.findByLabelText(/Expir[ăa] la/)).toBeInTheDocument()
+  })
+
+  it('shows the Poze & Daune tab with a photo, a damage, and the add affordances', async () => {
+    getVehicleDetail.mockResolvedValue(detailFixture({
+      logistics_photos: [{ id: 1, url: 'https://cdn.example/fata.jpg', caption: 'Față', created_at: '2026-11-27T08:00:00' }],
+      logistics_damages: [{ id: 1, zone: 'Bara față', description: null, severity: 'ușoară', photo_url: null, created_at: '2026-11-27T08:00:00' }],
+    }))
+    renderDetail()
+    await screen.findByText('Audi Q5')
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /Poze & Daune/ }))
+    const img = await screen.findByRole('img')
+    expect(img).toHaveAttribute('src', 'https://cdn.example/fata.jpg')
+    expect(screen.getByText('Bara față')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Adaugă poz/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Adaugă daun/ })).toBeInTheDocument()
   })
 
   it('hides add affordances when not can_write', async () => {

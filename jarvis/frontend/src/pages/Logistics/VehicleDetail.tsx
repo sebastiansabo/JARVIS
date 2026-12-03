@@ -3,7 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
-  ArrowLeft, Car, MapPin, KeyRound, Plus, Trash2, ExternalLink, Clock, Wrench,
+  ArrowLeft, Car, MapPin, KeyRound, Plus, Trash2, ExternalLink, Clock, Wrench, TriangleAlert,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -19,7 +19,8 @@ import {
 import {
   logisticsApi,
   type FisaVehicle, type FisaTask, type FisaHistoryRow,
-  type LogisticsCost, type LogisticsDocument, type CareTaskMode,
+  type LogisticsCost, type LogisticsDocument, type LogisticsPhoto, type LogisticsDamage,
+  type CareTaskMode,
 } from '@/api/logistics'
 import { extractErrorMessage } from './Parc.helpers'
 import { historyEventLabel, formatHistoryDiff } from './VehicleDetail.helpers'
@@ -118,6 +119,7 @@ export default function VehicleDetail() {
           <TabsTrigger value="sinteza">Sinteză</TabsTrigger>
           <TabsTrigger value="pregatire">Pregătire</TabsTrigger>
           <TabsTrigger value="ingrijire">Îngrijire</TabsTrigger>
+          <TabsTrigger value="poze">Poze & Daune</TabsTrigger>
           <TabsTrigger value="istoric">Istoric</TabsTrigger>
         </TabsList>
 
@@ -142,6 +144,12 @@ export default function VehicleDetail() {
 
         <TabsContent value="ingrijire">
           <IngrijireTab care={care} canWrite={can_write} vehicleId={vehicleId} onChanged={invalidate} />
+        </TabsContent>
+
+        <TabsContent value="poze">
+          <PozeDauneTab
+            photos={data.logistics_photos} damages={data.logistics_damages}
+            canWrite={can_write} vehicleId={vehicleId} onChanged={invalidate} />
         </TabsContent>
 
         <TabsContent value="istoric">
@@ -545,6 +553,168 @@ function AddCareDialog({ vehicleId, onClose, onDone }: { vehicleId: number; onCl
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={save.isPending}>Anulează</Button>
           <Button onClick={() => save.mutate()} disabled={!valid || save.isPending}>Salvează</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function PozeDauneTab({ photos, damages, canWrite, vehicleId, onChanged }: {
+  photos: LogisticsPhoto[]; damages: LogisticsDamage[]; canWrite: boolean; vehicleId: number; onChanged: () => void
+}) {
+  const [photoOpen, setPhotoOpen] = useState(false)
+  const [damageOpen, setDamageOpen] = useState(false)
+  const delPhoto = useMutation({
+    mutationFn: (id: number) => logisticsApi.deletePhoto(id),
+    onSuccess: () => { toast.success('Poză ștearsă.'); onChanged() },
+    onError: (e) => toast.error(extractErrorMessage(e)),
+  })
+  const delDamage = useMutation({
+    mutationFn: (id: number) => logisticsApi.deleteDamage(id),
+    onSuccess: () => { toast.success('Daună ștearsă.'); onChanged() },
+    onError: (e) => toast.error(extractErrorMessage(e)),
+  })
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <SectionCard title="Poze" action={canWrite && (
+        <Button size="sm" variant="outline" onClick={() => setPhotoOpen(true)}><Plus className="h-4 w-4" /> Adaugă poză</Button>
+      )}>
+        {photos.length === 0
+          ? <p className="py-2 text-sm text-muted-foreground">Fără poze.</p>
+          : (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              {photos.map((p) => {
+                const src = safeHref(p.url)
+                return (
+                  <div key={p.id} className="group relative overflow-hidden rounded-lg border">
+                    {src
+                      ? <img src={src} alt={p.caption || 'Poză'} className="aspect-square w-full object-cover" />
+                      : <div className="grid aspect-square w-full place-items-center bg-muted text-xs text-muted-foreground">fără imagine</div>}
+                    {p.caption && <p className="truncate px-1.5 py-1 text-xs">{p.caption}</p>}
+                    {canWrite && (
+                      <Button size="icon" variant="secondary"
+                        className="absolute right-1 top-1 h-6 w-6 opacity-0 transition-opacity group-hover:opacity-100"
+                        onClick={() => delPhoto.mutate(p.id)} aria-label="Șterge poză">
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        {photoOpen && <AddPhotoDialog vehicleId={vehicleId} onClose={() => setPhotoOpen(false)} onDone={onChanged} />}
+      </SectionCard>
+
+      <SectionCard title="Daune" action={canWrite && (
+        <Button size="sm" variant="outline" onClick={() => setDamageOpen(true)}><Plus className="h-4 w-4" /> Adaugă daună</Button>
+      )}>
+        {damages.length === 0
+          ? <p className="py-2 text-sm text-muted-foreground">Fără daune înregistrate.</p>
+          : damages.map((d) => (
+            <div key={d.id} className="flex flex-wrap items-center gap-2 border-b py-2 text-sm last:border-b-0">
+              <TriangleAlert className="h-4 w-4 shrink-0 text-amber-500" />
+              <span className="font-medium">{d.zone || 'Daună'}</span>
+              {d.description && <span className="text-muted-foreground">{d.description}</span>}
+              {d.severity && <Badge variant={d.severity === 'mare' ? 'destructive' : 'secondary'}>{d.severity}</Badge>}
+              {safeHref(d.photo_url) && (
+                <a href={safeHref(d.photo_url)!} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">poză</a>
+              )}
+              {canWrite && (
+                <Button size="icon" variant="ghost" className="ml-auto h-7 w-7 text-muted-foreground"
+                  onClick={() => delDamage.mutate(d.id)} aria-label="Șterge daună">
+                  <Trash2 className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+          ))}
+        {damageOpen && <AddDamageDialog vehicleId={vehicleId} onClose={() => setDamageOpen(false)} onDone={onChanged} />}
+      </SectionCard>
+    </div>
+  )
+}
+
+function AddPhotoDialog({ vehicleId, onClose, onDone }: { vehicleId: number; onClose: () => void; onDone: () => void }) {
+  const [caption, setCaption] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const upload = useMutation({
+    mutationFn: () => {
+      const fd = new FormData()
+      if (caption.trim()) fd.append('caption', caption.trim())
+      if (file) fd.append('file', file)
+      return logisticsApi.uploadPhoto(vehicleId, fd)
+    },
+    onSuccess: () => { toast.success('Poză adăugată.'); onDone(); onClose() },
+    onError: (e) => toast.error(extractErrorMessage(e)),
+  })
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader><DialogTitle>Adaugă poză</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="photo-file">Fișier</Label>
+            <Input id="photo-file" type="file" accept="image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} autoFocus />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="photo-caption">Descriere</Label>
+            <Input id="photo-caption" value={caption} onChange={(e) => setCaption(e.target.value)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={upload.isPending}>Anulează</Button>
+          <Button onClick={() => upload.mutate()} disabled={file == null || upload.isPending}>Încarcă</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+function AddDamageDialog({ vehicleId, onClose, onDone }: { vehicleId: number; onClose: () => void; onDone: () => void }) {
+  const [zone, setZone] = useState('')
+  const [description, setDescription] = useState('')
+  const [severity, setSeverity] = useState('ușoară')
+  const [file, setFile] = useState<File | null>(null)
+  const save = useMutation({
+    mutationFn: () => {
+      const fd = new FormData()
+      fd.append('zone', zone.trim())
+      if (description.trim()) fd.append('description', description.trim())
+      fd.append('severity', severity)
+      if (file) fd.append('file', file)
+      return logisticsApi.addDamage(vehicleId, fd)
+    },
+    onSuccess: () => { toast.success('Daună adăugată.'); onDone(); onClose() },
+    onError: (e) => toast.error(extractErrorMessage(e)),
+  })
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader><DialogTitle>Adaugă daună</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="damage-zone">Zonă / parte</Label>
+            <Input id="damage-zone" value={zone} placeholder="ex. Bara față" onChange={(e) => setZone(e.target.value)} autoFocus />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="damage-desc">Descriere</Label>
+            <Input id="damage-desc" value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="damage-sev">Gravitate</Label>
+            <select id="damage-sev" className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+              value={severity} onChange={(e) => setSeverity(e.target.value)}>
+              <option>ușoară</option><option>medie</option><option>mare</option>
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="damage-file">Poză (opțional)</Label>
+            <Input id="damage-file" type="file" accept="image/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={save.isPending}>Anulează</Button>
+          <Button onClick={() => save.mutate()} disabled={!zone.trim() || save.isPending}>Salvează</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

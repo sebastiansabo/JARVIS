@@ -455,6 +455,24 @@ export interface LogisticsDocument {
   created_at: string
 }
 
+/** A logistics-own gallery photo; `url` presigned for display. */
+export interface LogisticsPhoto {
+  id: number
+  url: string | null
+  caption: string | null
+  created_at: string
+}
+
+/** A structured damage record; `photo_url` presigned when present. */
+export interface LogisticsDamage {
+  id: number
+  zone: string | null
+  description: string | null
+  severity: string | null
+  photo_url: string | null
+  created_at: string
+}
+
 export interface VehicleDetail {
   vehicle: FisaVehicle
   history: FisaHistoryRow[]
@@ -464,6 +482,8 @@ export interface VehicleDetail {
   carpark: FisaCarpark
   logistics_costs: LogisticsCost[]
   logistics_documents: LogisticsDocument[]
+  logistics_photos: LogisticsPhoto[]
+  logistics_damages: LogisticsDamage[]
   /** true only when the car is the caller's own company — drives whether the
    * add/upload affordances show (cross-company views are read-only). */
   can_write: boolean
@@ -566,6 +586,17 @@ export const logisticsApi = {
     api.post<{ document: LogisticsDocument }>(`/api/logistics/vehicles/${vehicleId}/documents`, form),
   deleteDocument: (docId: number) =>
     api.delete<{ deleted: number }>(`/api/logistics/documents/${docId}`),
+
+  // Fișă → Poze & Daune (logistics-own). Photos + damages carry an optional
+  // file, so both go through FormData.
+  uploadPhoto: (vehicleId: number, form: FormData) =>
+    api.post<{ photo: LogisticsPhoto }>(`/api/logistics/vehicles/${vehicleId}/photos`, form),
+  deletePhoto: (photoId: number) =>
+    api.delete<{ deleted: number }>(`/api/logistics/photos/${photoId}`),
+  addDamage: (vehicleId: number, form: FormData) =>
+    api.post<{ damage: LogisticsDamage }>(`/api/logistics/vehicles/${vehicleId}/damages`, form),
+  deleteDamage: (damageId: number) =>
+    api.delete<{ deleted: number }>(`/api/logistics/damages/${damageId}`),
 
   // See jarvis/logistics/routes/tasks.py::create_task_route -- the backend
   // 403s if vehicle_id doesn't belong to the caller's own company.
