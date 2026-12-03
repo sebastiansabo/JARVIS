@@ -22,6 +22,7 @@ from logistics.repositories.location_repository import (
 from logistics.repositories.cost_repository import LogisticsCostRepository
 from logistics.repositories.document_repository import LogisticsDocumentRepository
 from logistics.repositories.photo_repository import PhotoRepository
+from logistics.repositories.damage_repository import DamageRepository
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ def build_core_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
         'logistics_costs': LogisticsCostRepository().list_by_vehicle(vehicle_id),
         'logistics_documents': LogisticsDocumentRepository().list_by_vehicle(vehicle_id),
         'logistics_photos': PhotoRepository().list_by_vehicle(vehicle_id),
+        'logistics_damages': DamageRepository().list_by_vehicle(vehicle_id),
     }
 
 
@@ -84,6 +86,10 @@ def build_vehicle_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
         url = photo.get('url')
         if url and (url.startswith(('http://', 'https://', 'data:')) or url.startswith('logistics/')):
             photo['url'] = _presign(url)
+    for damage in detail['logistics_damages']:
+        url = damage.get('photo_url')
+        if url and (url.startswith(('http://', 'https://', 'data:')) or url.startswith('logistics/')):
+            damage['photo_url'] = _presign(url)
     detail['carpark'] = _carpark_section(detail['vehicle'].get('vin'))
     return detail
 
