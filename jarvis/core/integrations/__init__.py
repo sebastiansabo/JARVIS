@@ -15,3 +15,4 @@ integrations_bp = Blueprint('integrations', __name__)
 # avoid a circular import (routes import ``integrations_bp`` from this module).
 from core.integrations import routes  # noqa: E402,F401
 from core.integrations import routes_facturare  # noqa: E402,F401
+from core.integrations import routes_carpark  # noqa: E402,F401
