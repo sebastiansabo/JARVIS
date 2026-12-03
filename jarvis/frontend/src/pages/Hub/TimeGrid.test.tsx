@@ -126,31 +126,72 @@ describe('TimeGrid', () => {
     expect(onSlotAdd).not.toHaveBeenCalled()
   })
 
-  it('clusters overlapping timed events into one block that opens a list of sessions', () => {
+  it('renders two overlapping sessions side-by-side in separate lanes', () => {
     const evs: TimeGridEvent[] = [
-      { id: 1, dayKey: todayKey, startMin: 705, endMin: 765, color: 'bg-indigo-100 text-indigo-700', title: 'QATAR INFLUENCE', subtitle: 'Audi A5' }, // 11:45–12:45
-      { id: 2, dayKey: todayKey, startMin: 720, endMin: 780, color: 'bg-blue-100 text-blue-700', title: 'DEMO SRL', subtitle: 'VW Golf' },       // 12:00–13:00 (overlaps)
+      { id: 1, dayKey: todayKey, startMin: 690, endMin: 750, color: 'bg-blue-100 text-blue-700', title: 'Nagy Csaba' },   // 11:30–12:30
+      { id: 2, dayKey: todayKey, startMin: 720, endMin: 780, color: 'bg-blue-100 text-blue-700', title: 'DEMO SRL' },     // 12:00–13:00 overlaps
     ]
-    const onEventClick = vi.fn()
-    render(<TimeGrid dayCols={[today]} events={evs} onEventClick={onEventClick} onSlotAdd={vi.fn()} />)
+    render(<TimeGrid dayCols={[today]} events={evs} onEventClick={vi.fn()} />)
+    expect(screen.getByTestId('tg-block-1')).toHaveStyle({ left: '0%' })
+    expect(screen.getByTestId('tg-block-2')).toHaveStyle({ left: '50%' })
+    expect(screen.queryByTestId('tg-cluster-1')).toBeNull()
+  })
 
-    // The two overlapping events collapse into ONE cluster block (keyed on the
-    // earliest event's id) with a count badge; no standalone blocks remain.
+  it('renders a long session beside its non-overlapping shorts at their real times (concurrency 2)', () => {
+    const evs: TimeGridEvent[] = [
+      { id: 1, dayKey: todayKey, startMin: 481, endMin: 780, color: 'c', title: 'Nagy Csaba' },  // 08:01–13:00 long
+      { id: 2, dayKey: todayKey, startMin: 660, endMin: 690, color: 'c', title: 'Calin' },        // 11:00–11:30
+      { id: 3, dayKey: todayKey, startMin: 780, endMin: 810, color: 'c', title: 'Ajtay' },        // 13:00–13:30
+    ]
+    render(<TimeGrid dayCols={[today]} events={evs} onEventClick={vi.fn()} />)
+    expect(screen.getByTestId('tg-block-1')).toBeInTheDocument()
+    expect(screen.getByTestId('tg-block-2')).toBeInTheDocument()
+    expect(screen.getByTestId('tg-block-3')).toBeInTheDocument()
+    expect(screen.queryByTestId(/tg-cluster-/)).toBeNull()
+  })
+
+  it('renders exactly 3 concurrent sessions side-by-side (boundary, no fallback)', () => {
+    const evs: TimeGridEvent[] = [1, 2, 3].map((id) => (
+      { id, dayKey: todayKey, startMin: 720, endMin: 780, color: 'c', title: `P${id}` }
+    ))
+    render(<TimeGrid dayCols={[today]} events={evs} onEventClick={vi.fn()} />)
+    expect(screen.getByTestId('tg-block-1')).toBeInTheDocument()
+    expect(screen.getByTestId('tg-block-3')).toBeInTheDocument()
+    expect(screen.queryByTestId(/tg-cluster-/)).toBeNull()
+  })
+
+  it('falls back to the collapsed cluster + popup when 4+ sessions are concurrent', () => {
+    const evs: TimeGridEvent[] = [1, 2, 3, 4].map((id) => (
+      { id, dayKey: todayKey, startMin: 720, endMin: 780, color: 'bg-blue-100 text-blue-700', title: `P${id}` }
+    ))
+    render(<TimeGrid dayCols={[today]} events={evs} onEventClick={vi.fn()} />)
     const cluster = screen.getByTestId('tg-cluster-1')
-    expect(within(cluster).getByTestId('tg-cluster-count')).toHaveTextContent('2')
+    expect(within(cluster).getByTestId('tg-cluster-count')).toHaveTextContent('4')
     expect(screen.queryByTestId('tg-block-1')).toBeNull()
-    expect(screen.queryByTestId('tg-block-2')).toBeNull()
-
-    // Tapping the cluster opens a list of both sessions…
     fireEvent.click(cluster)
     const list = screen.getByTestId('tg-cluster-list')
-    expect(within(list).getByText('QATAR INFLUENCE')).toBeInTheDocument()
-    expect(within(list).getByText('DEMO SRL')).toBeInTheDocument()
+    expect(within(list).getByText('4 sesiuni în acest interval')).toBeInTheDocument()
+    expect(within(list).getByTestId('tg-clusteritem-4')).toBeInTheDocument()
+  })
 
-    // …and a row taps through to that session, closing the list.
-    fireEvent.click(within(list).getByTestId('tg-clusteritem-2'))
+  it('opens the clicked lane block’s own session', () => {
+    const onEventClick = vi.fn()
+    const evs: TimeGridEvent[] = [
+      { id: 1, dayKey: todayKey, startMin: 690, endMin: 750, color: 'c', title: 'A' },
+      { id: 2, dayKey: todayKey, startMin: 720, endMin: 780, color: 'c', title: 'B' },
+    ]
+    render(<TimeGrid dayCols={[today]} events={evs} onEventClick={onEventClick} />)
+    fireEvent.click(screen.getByTestId('tg-block-2'))
     expect(onEventClick).toHaveBeenCalledWith(2)
-    expect(screen.queryByTestId('tg-cluster-list')).toBeNull()
+  })
+
+  it('shows the same-car "Suprapus cu" label on a lane block', () => {
+    const evs: TimeGridEvent[] = [
+      { id: 1, dayKey: todayKey, startMin: 540, endMin: 600, color: 'c', title: 'A', groupKey: 'VIN1' }, // 09:00–10:00 S1
+      { id: 2, dayKey: todayKey, startMin: 570, endMin: 630, color: 'c', title: 'B', groupKey: 'VIN1' }, // 09:30–10:30 S2 overlaps
+    ]
+    render(<TimeGrid dayCols={[today]} events={evs} onEventClick={vi.fn()} />)
+    expect(screen.getByTestId('tg-overlap-1')).toHaveTextContent('Suprapus cu S2')
   })
 
   it('keeps non-overlapping timed events as separate blocks (no cluster)', () => {

@@ -23,6 +23,10 @@ const WORK_START = 8
 const WORK_END = 18
 const PX_PER_HOUR = 48
 const SNAP_MIN = 30
+// Day view: overlapping sessions split the slot into this many side-by-side
+// lanes at most; a cluster with more concurrent sessions collapses to one cell
+// + popup instead (too thin to read side-by-side, esp. on a phone).
+const MAX_LANES = 3
 // Pointer movement (px) below which a press+release on a draggable block is a
 // click (open), not a move.
 const DRAG_THRESHOLD_PX = 4
@@ -580,26 +584,58 @@ export default function TimeGrid({ dayCols, events, onEventClick, onSlotAdd, onM
                         </button>
                       )
                     }
-                    // Cluster of ≥2 overlapping sessions → one stacked block.
-                    const first = cl.items[0].ev
-                    return (
-                      <button
-                        key={`cl-${first.id}`}
-                        type="button"
-                        data-testid={`tg-cluster-${first.id}`}
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onPointerUp={(e) => e.stopPropagation()}
-                        onClick={() => setOpenCluster(cl.items.map((i) => i.ev))}
-                        style={{ top, height }}
-                        className={cn('absolute left-0.5 right-0.5 z-[1] overflow-hidden rounded-md px-1.5 py-0.5 text-left text-[11px] font-semibold leading-tight shadow-sm', first.color)}
-                      >
-                        {/* stacked-card hint peeking above the block */}
-                        <span aria-hidden className={cn('absolute -top-1 left-1.5 right-1.5 h-1.5 rounded-t-md opacity-60', first.color)} />
-                        <span data-testid="tg-cluster-count" className="absolute right-1 top-1 rounded-full bg-background/80 px-1.5 text-[9px] font-bold text-foreground shadow-sm">{cl.items.length}</span>
-                        <span className="block truncate">{seriesCode.get(first.id) ? `${seriesCode.get(first.id)} ` : ''}{`${minToTime(first.startMin!)} ${first.title}`}</span>
-                        <span className="block truncate text-[9px] font-normal opacity-80">{`+${cl.items.length - 1} sesiuni`}</span>
-                      </button>
-                    )
+                    // ≥2 overlapping sessions: pack them into side-by-side lanes
+                    // so every session shows at its real time. Too many concurrent
+                    // to stay legible → collapse to one cell + popup (fallback).
+                    const { lanes, count } = assignLanes(cl.items)
+                    if (count > MAX_LANES) {
+                      const first = cl.items[0].ev
+                      return (
+                        <button
+                          key={`cl-${first.id}`}
+                          type="button"
+                          data-testid={`tg-cluster-${first.id}`}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={() => setOpenCluster(cl.items.map((i) => i.ev))}
+                          style={{ top, height }}
+                          className={cn('absolute left-0.5 right-0.5 z-[1] overflow-hidden rounded-md px-1.5 py-0.5 text-left text-[11px] font-semibold leading-tight shadow-sm', first.color)}
+                        >
+                          {/* stacked-card hint peeking above the block */}
+                          <span aria-hidden className={cn('absolute -top-1 left-1.5 right-1.5 h-1.5 rounded-t-md opacity-60', first.color)} />
+                          <span data-testid="tg-cluster-count" className="absolute right-1 top-1 rounded-full bg-background/80 px-1.5 text-[9px] font-bold text-foreground shadow-sm">{cl.items.length}</span>
+                          <span className="block truncate">{seriesCode.get(first.id) ? `${seriesCode.get(first.id)} ` : ''}{`${minToTime(first.startMin!)} ${first.title}`}</span>
+                          <span className="block truncate text-[9px] font-normal opacity-80">{`+${cl.items.length - 1} sesiuni`}</span>
+                        </button>
+                      )
+                    }
+                    // Side-by-side lanes — each session is its own click-to-open
+                    // block (no drag), positioned by its lane and its real time.
+                    return cl.items.map((seg, i) => {
+                      const ev = seg.ev
+                      const segTop = minToY(seg.s)
+                      const segHeight = Math.max(minToY(seg.e) - segTop - 2, 16)
+                      return (
+                        <button
+                          key={ev.id}
+                          type="button"
+                          data-testid={`tg-block-${ev.id}`}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onPointerUp={(e) => e.stopPropagation()}
+                          onClick={() => onEventClick(ev.id)}
+                          style={{ top: segTop, height: segHeight, left: `${(lanes[i] / count) * 100}%`, width: `calc(${100 / count}% - 3px)` }}
+                          className={cn('absolute z-[1] overflow-hidden rounded-md px-1 py-0.5 text-left text-[11px] font-semibold leading-tight shadow-sm', ev.color)}
+                        >
+                          <span className="block truncate text-[10px] font-normal opacity-80">
+                            {seriesCode.get(ev.id) && <span data-testid={`tg-code-${ev.id}`} className="mr-1 rounded bg-foreground/15 px-1 text-[9px] font-bold tabular-nums">{seriesCode.get(ev.id)}</span>}
+                            {minToTime(ev.startMin!)}{ev.endMin != null ? `–${minToTime(clampMin(ev.endMin))}` : ''}
+                          </span>
+                          <span data-testid={`tg-title-${ev.id}`} className="block truncate">{ev.title}</span>
+                          {overlapWith.get(ev.id) && <span data-testid={`tg-overlap-${ev.id}`} className="block truncate text-[9px] font-bold text-red-600 dark:text-red-400">Suprapus cu {overlapWith.get(ev.id)!.join(', ')}</span>}
+                          {count <= 2 && ev.subtitle && <span className="block truncate text-[9px] font-normal opacity-80">{ev.subtitle}</span>}
+                        </button>
+                      )
+                    })
                   })}
                 </div>
               )
