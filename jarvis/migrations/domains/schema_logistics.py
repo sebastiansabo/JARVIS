@@ -219,6 +219,44 @@ def create_schema_logistics(conn, cursor):
     ''')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lcp_company ON logistics_care_programs(company_id)')
 
+    # ── Logistics-own cost lines (Fișa → Costuri "Adaugă cost"). Shown next to
+    # the read-only CarPark costs matched by VIN. Add + delete only; rows carry
+    # their own company_id (writes are strictly own-company). ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_vehicle_costs (
+            id SERIAL PRIMARY KEY,
+            vehicle_id INTEGER NOT NULL REFERENCES logistics_vehicles(id) ON DELETE CASCADE,
+            company_id INTEGER,
+            cost_type VARCHAR(40) NOT NULL,
+            description TEXT,
+            amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+            currency VARCHAR(3) NOT NULL DEFAULT 'RON',
+            incurred_on DATE,
+            created_by INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_lvcost_vehicle ON logistics_vehicle_costs(vehicle_id)')
+
+    # ── Logistics-own documents (Fișa → Documente "Încarcă document"). File in
+    # Spaces (file_url = key) or an external link; shown next to the read-only
+    # CarPark documents matched by VIN. Add + delete only; own company_id. ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_vehicle_documents (
+            id SERIAL PRIMARY KEY,
+            vehicle_id INTEGER NOT NULL REFERENCES logistics_vehicles(id) ON DELETE CASCADE,
+            company_id INTEGER,
+            document_type VARCHAR(50) NOT NULL,
+            title VARCHAR(300),
+            file_url TEXT,
+            mime_type VARCHAR(100),
+            file_size INTEGER,
+            uploaded_by INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_lvdoc_vehicle ON logistics_vehicle_documents(vehicle_id)')
+
     # ── Permission column on roles table: can_access_logistics ──
     # Mirrors carpark's `roles` column pattern (schema_carpark.py) EXACTLY.
     # CRITICAL no-lockout requirement: the Parc module is Service/CarPark-
