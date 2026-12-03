@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
-import TimeGrid, { type TimeGridEvent } from './TimeGrid'
+import TimeGrid, { type TimeGridEvent, assignLanes } from './TimeGrid'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const keyOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -28,6 +28,25 @@ function mockCol(col: HTMLElement, top = 100) {
 const today = new Date()
 const todayKey = keyOf(today)
 const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1)
+
+describe('assignLanes', () => {
+  it('puts two overlapping intervals in separate lanes', () => {
+    const r = assignLanes([{ s: 540, e: 600 }, { s: 570, e: 630 }]) // 09:00–10:00, 09:30–10:30
+    expect(r.count).toBe(2)
+    expect(r.lanes).toEqual([0, 1])
+  })
+
+  it('lets a long interval share one extra lane with several non-overlapping shorts', () => {
+    // 09:00–13:00 long; 10:00–10:30 and 11:00–11:30 don't overlap each other → both reuse lane 1.
+    const r = assignLanes([{ s: 540, e: 780 }, { s: 600, e: 630 }, { s: 660, e: 690 }])
+    expect(r.count).toBe(2)
+    expect(r.lanes).toEqual([0, 1, 1])
+  })
+
+  it('uses a single lane for one interval', () => {
+    expect(assignLanes([{ s: 540, e: 600 }])).toEqual({ lanes: [0], count: 1 })
+  })
+})
 
 describe('TimeGrid', () => {
   it('renders an hour gutter (07:00) and one column per day', () => {

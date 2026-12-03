@@ -87,6 +87,23 @@ function clusterSegments(segs: Segment[]): Cluster[] {
   return clusters
 }
 
+// Greedy interval-graph colouring: each segment takes the lowest-indexed lane
+// whose last segment ends ≤ this segment's start, else opens a new lane. The
+// lane count equals the cluster's max concurrency. Input order is preserved in
+// the returned `lanes` array (lanes[i] is the lane of items[i]).
+export function assignLanes(items: { s: number; e: number }[]): { lanes: number[]; count: number } {
+  const order = items.map((_, i) => i).sort((a, b) => items[a].s - items[b].s || items[a].e - items[b].e)
+  const laneEnd: number[] = []
+  const lanes = new Array<number>(items.length).fill(0)
+  for (const idx of order) {
+    const { s, e } = items[idx]
+    let lane = laneEnd.findIndex((end) => end <= s)
+    if (lane === -1) { lane = laneEnd.length; laneEnd.push(e) } else { laneEnd[lane] = e }
+    lanes[idx] = lane
+  }
+  return { lanes, count: laneEnd.length }
+}
+
 // Only 'create' remains from FSTimeGrid's three drag modes — no move/resize.
 // Google-Calendar-style create in the Day-view hour grid, tracked by an
 // ABSOLUTE day key + minutes. `start*` is where the drag began, `end*` is where
