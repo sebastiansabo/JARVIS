@@ -248,13 +248,29 @@ export function typeColor(type: string): string {
   return TYPE_COLORS[type] ?? 'bg-muted text-foreground'
 }
 
+// The Hub TimeGrid only renders an hour-grid between HOUR_START (07:00) and
+// HOUR_END (19:00) and clamps anything outside it — which would make a late
+// deadline (e.g. 23:00) show a backwards "23:00–19:00" label and push an early
+// one up to 07:00. A deadline outside that window therefore goes to the all-day
+// band (startMin null) instead, with its time kept in the subtitle.
+const GRID_START_MIN = 7 * 60
+const GRID_END_MIN = 19 * 60
+
 /** Map a point-deadline appointment to a TimeGridEvent: a 30-min block at its
- * due time, or the all-day band (startMin null) when it has no time. */
+ * due time (when that time sits inside the grid's 07:00–19:00 window), else the
+ * all-day band (startMin null) — including untimed appointments. */
 export function appointmentToEvent(appt: CalendarAppointment): TimeGridEvent {
   const d = appt.time ? naiveDate(appt.time) : null
-  const startMin = d ? d.getHours() * 60 + d.getMinutes() : null
-  const endMin = startMin == null ? null : startMin + 30
-  const subtitle = [appt.vehicle_model, appt.order_ref].filter(Boolean).join(' · ')
+  const rawMin = d ? d.getHours() * 60 + d.getMinutes() : null
+  const inGrid = rawMin != null && rawMin >= GRID_START_MIN && rawMin < GRID_END_MIN
+  const startMin = inGrid ? rawMin : null
+  const endMin = inGrid ? rawMin! + 30 : null
+  const timeLabel = d ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : null
+  const subtitle = [
+    startMin == null ? timeLabel : null, // band events lose their grid position → keep the time here
+    appt.vehicle_model,
+    appt.order_ref,
+  ].filter(Boolean).join(' · ')
   return {
     id: appt.id,
     dayKey: appt.day,

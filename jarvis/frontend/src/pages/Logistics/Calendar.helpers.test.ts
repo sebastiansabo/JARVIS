@@ -195,7 +195,6 @@ import {
   appointmentToEvent,
   monthGridWeeks,
 } from './Calendar.helpers'
-import type { CalendarAppointment } from '@/api/logistics'
 
 const mkAppt = (over: Partial<CalendarAppointment> = {}): CalendarAppointment => ({
   id: 1, title: 'Recepție AW-1', type: 'Recepție', vehicle_model: 'Audi A4',
@@ -244,6 +243,14 @@ describe('appointmentToEvent', () => {
   })
   it('puts an untimed appointment in the all-day band (startMin null)', () => {
     expect(appointmentToEvent(mkAppt({ time: null })).startMin).toBeNull()
+  })
+  it('routes an out-of-window deadline (before 07:00 / from 19:00) to the all-day band, keeping its time in the subtitle', () => {
+    const early = appointmentToEvent(mkAppt({ time: '2026-12-02T06:00:00' }))
+    expect(early.startMin).toBeNull()
+    expect(early.subtitle).toContain('06:00')
+    const late = appointmentToEvent(mkAppt({ time: '2026-12-02T23:00:00' }))
+    expect(late.startMin).toBeNull()
+    expect(late.subtitle).toContain('23:00')
   })
 })
 
