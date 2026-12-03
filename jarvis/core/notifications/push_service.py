@@ -214,7 +214,7 @@ def _check_rate_limits(user_ids, category_slug, category_max, global_max):
 
 # ============== Main Send Function ==============
 
-def send_push_to_users(user_ids, title, body, data=None, category='system', bypass_rules=False):
+def send_push_to_users(user_ids, title, body, data=None, category='system', bypass_rules=False, force=False):
     """Send a push notification to all devices belonging to given user_ids.
 
     Args:
@@ -224,6 +224,9 @@ def send_push_to_users(user_ids, title, body, data=None, category='system', bypa
         data: optional dict of string key-value pairs for data payload
         category: notification category slug (default 'system')
         bypass_rules: if True, skip quiet hours/rate limit/category checks (admin test sends)
+        force: if True, skip the per-user push preference gate (forced delivery
+            to real recipients) while still honoring the admin pipeline
+            (kill-switch / category-active / quiet hours / rate limits)
     """
     if not user_ids:
         return
@@ -271,10 +274,12 @@ def send_push_to_users(user_ids, title, body, data=None, category='system', bypa
                 logger.debug('All users rate-limited for category %s', category)
                 return
 
-    # Per-user push preference gate. Skipped for admin bypass; for mandatory
-    # categories preference_filter returns everyone (no query). Fails open so a
-    # preference-table hiccup never silently drops pushes.
-    if not bypass_rules:
+    # Per-user push preference gate. Skipped for admin bypass and for forced
+    # delivery (force=True keeps the admin pipeline above but lets the caller
+    # override individual opt-outs); for mandatory categories preference_filter
+    # returns everyone anyway (no query). Fails open so a preference-table
+    # hiccup never silently drops pushes.
+    if not bypass_rules and not force:
         try:
             from .repositories import UserNotificationPreferenceRepository
             user_ids = UserNotificationPreferenceRepository().preference_filter(
