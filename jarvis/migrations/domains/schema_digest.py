@@ -152,6 +152,7 @@ def create_schema_digest(conn, cursor):
         "ALTER TABLE digest_channels ADD COLUMN IF NOT EXISTS allow_images BOOLEAN DEFAULT TRUE",
         "ALTER TABLE digest_channels ADD COLUMN IF NOT EXISTS auto_delete_days INTEGER",
         "ALTER TABLE digest_channels ADD COLUMN IF NOT EXISTS notify_mode TEXT DEFAULT 'all'",
+        "ALTER TABLE digest_channels ADD COLUMN IF NOT EXISTS forced_channels JSONB NOT NULL DEFAULT '[]'::jsonb",
         # Chat messenger: channel avatar/photo (Connecteam-style group image)
         "ALTER TABLE digest_channels ADD COLUMN IF NOT EXISTS avatar_url TEXT",
         # Direct messages: a DM is a private 2-member channel with is_direct=TRUE.
