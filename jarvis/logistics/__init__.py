@@ -28,3 +28,4 @@ from .routes import care_programs  # noqa: F401, E402
 from .routes import users  # noqa: F401, E402
 from .routes import costs  # noqa: F401, E402
 from .routes import documents  # noqa: F401, E402
+from .routes import photos  # noqa: F401, E402

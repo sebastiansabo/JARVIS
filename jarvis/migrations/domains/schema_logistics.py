@@ -260,6 +260,39 @@ def create_schema_logistics(conn, cursor):
     # register doc-alert column, and the daily expiry email.
     cursor.execute('ALTER TABLE logistics_vehicle_documents ADD COLUMN IF NOT EXISTS expires_on DATE')
 
+    # ── Logistics-own photo gallery (Fișă → Poze "Adaugă poză"). url = Spaces
+    # key (presigned for display). Own company_id (writes own-company). ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_vehicle_photos (
+            id SERIAL PRIMARY KEY,
+            vehicle_id INTEGER NOT NULL REFERENCES logistics_vehicles(id) ON DELETE CASCADE,
+            company_id INTEGER,
+            url TEXT NOT NULL,
+            caption TEXT,
+            file_size INTEGER,
+            uploaded_by INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_lvphoto_vehicle ON logistics_vehicle_photos(vehicle_id)')
+
+    # ── Logistics-own damage records (Fișă → Daune "Adaugă daună"). Structured:
+    # zone + description + severity + an optional photo (Spaces key). ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_vehicle_damages (
+            id SERIAL PRIMARY KEY,
+            vehicle_id INTEGER NOT NULL REFERENCES logistics_vehicles(id) ON DELETE CASCADE,
+            company_id INTEGER,
+            zone VARCHAR(120),
+            description TEXT,
+            severity VARCHAR(16),
+            photo_url TEXT,
+            created_by INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_lvdamage_vehicle ON logistics_vehicle_damages(vehicle_id)')
+
     # ── Permission column on roles table: can_access_logistics ──
     # Mirrors carpark's `roles` column pattern (schema_carpark.py) EXACTLY.
     # CRITICAL no-lockout requirement: the Parc module is Service/CarPark-

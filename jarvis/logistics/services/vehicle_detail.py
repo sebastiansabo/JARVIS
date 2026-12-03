@@ -21,6 +21,7 @@ from logistics.repositories.location_repository import (
 )
 from logistics.repositories.cost_repository import LogisticsCostRepository
 from logistics.repositories.document_repository import LogisticsDocumentRepository
+from logistics.repositories.photo_repository import PhotoRepository
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ def build_core_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
         'checklist': checklist,
         'logistics_costs': LogisticsCostRepository().list_by_vehicle(vehicle_id),
         'logistics_documents': LogisticsDocumentRepository().list_by_vehicle(vehicle_id),
+        'logistics_photos': PhotoRepository().list_by_vehicle(vehicle_id),
     }
 
 
@@ -78,6 +80,10 @@ def build_vehicle_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
         url = doc.get('file_url')
         if url and (url.startswith(('http://', 'https://', 'data:')) or url.startswith('logistics/')):
             doc['file_url'] = _presign(url)
+    for photo in detail['logistics_photos']:
+        url = photo.get('url')
+        if url and (url.startswith(('http://', 'https://', 'data:')) or url.startswith('logistics/')):
+            photo['url'] = _presign(url)
     detail['carpark'] = _carpark_section(detail['vehicle'].get('vin'))
     return detail
 
@@ -124,10 +130,16 @@ def _carpark_section(vin) -> Dict[str, Any]:
 
 
 def _presign(ref: str) -> str:
-    """Presign a stored document ref into a fetchable URL (http(s)/data refs
-    pass through unchanged). Isolated so tests can stub the Spaces boundary."""
-    from carpark.services.photo_urls import public_photo_url
-    return public_photo_url(ref)
+    """Presign a stored ref into a fetchable URL (http(s)/data refs pass through
+    unchanged). Resilient: a Spaces/presign failure returns the raw ref rather
+    than crashing the whole Fișa (a broken link beats a 500). Isolated so tests
+    can stub the Spaces boundary."""
+    try:
+        from carpark.services.photo_urls import public_photo_url
+        return public_photo_url(ref)
+    except Exception:
+        logger.warning('Presign failed for %r', ref, exc_info=True)
+        return ref
 
 
 def _location_name(location_id) -> Optional[str]:
