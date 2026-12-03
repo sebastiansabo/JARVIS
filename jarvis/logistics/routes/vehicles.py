@@ -26,6 +26,7 @@ from flask_login import login_required, current_user
 from core.organization.manager_utils import get_actable_company_ids
 from logistics import logistics_bp
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
+from logistics.services.vehicle_detail import build_vehicle_detail
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -178,3 +179,36 @@ def list_companies():
     except Exception as e:
         logger.error('Parc companies list failed: %s', e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500
+
+
+def _can_read_company(company_id) -> bool:
+    """Whether the caller may read a vehicle belonging to `company_id`.
+    Admin (can_access_settings) sees any; everyone else their own company +
+    org-responsable actable set — the same scope the Parc register enforces."""
+    if getattr(current_user, 'can_access_settings', False):
+        return True
+    if company_id is None:
+        return False
+    if company_id == getattr(current_user, 'company_id', None):
+        return True
+    return company_id in get_actable_company_ids(current_user.id)
+
+
+@logistics_bp.route('/api/logistics/vehicles/<int:vehicle_id>', methods=['GET'])
+@login_required
+@logistics_required
+def get_vehicle_detail(vehicle_id):
+    """Fișa mașinii — one vehicle's full detail (identity, istoric, task-uri,
+    checklist, îngrijire + read-only CarPark costuri/documente by VIN).
+    404 when the vehicle doesn't exist; 403 when the caller may not read its
+    company (same tenant scope as the register)."""
+    try:
+        detail = build_vehicle_detail(vehicle_id)
+    except Exception as e:
+        logger.error('Fișa detail failed (vehicle_id=%s): %s', vehicle_id, e, exc_info=True)
+        return jsonify({'error': 'Internal error'}), 500
+    if detail is None:
+        return jsonify({'error': 'Not found'}), 404
+    if not _can_read_company(detail['vehicle'].get('company_id')):
+        abort(make_response(jsonify({'error': 'Company not permitted'}), 403))
+    return jsonify(detail), 200

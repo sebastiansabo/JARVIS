@@ -201,3 +201,60 @@ def test_carpark_section_degrades_on_error(require_real_db, logistics_cleanup, m
     # the core sections still render — no exception bubbled up
     assert detail['vehicle']['order_ref'] == 'AW-FISA-CP'
     assert 'history' in detail
+
+
+# ── Layer 3: route GET /api/logistics/vehicles/<id> ──
+
+from flask import Flask  # noqa: E402
+from logistics import logistics_bp  # noqa: E402
+import logistics.routes.vehicles as vehicles_routes  # noqa: E402
+
+
+class _FakeUser:
+    def __init__(self, company_id, is_admin=False, user_id=1):
+        self.id = user_id
+        self.company_id = company_id
+        self.can_access_logistics = True
+        self.can_access_settings = is_admin
+        self.is_authenticated = True
+        self.name = 'Fișa Tester'
+        self.email = 'fisa@example.com'
+
+
+@pytest.fixture
+def app():
+    flask_app = Flask(__name__)
+    flask_app.register_blueprint(logistics_bp)
+    flask_app.config['TESTING'] = True
+    flask_app.config['LOGIN_DISABLED'] = True
+    return flask_app
+
+
+def _client_as(app, monkeypatch, user):
+    monkeypatch.setattr(vehicles_routes, 'current_user', user)
+    return app.test_client()
+
+
+def test_detail_route_admin_gets_payload(app, monkeypatch, require_real_db, logistics_cleanup):
+    vid = _logistics_vehicle(None)['id']  # vin=None → no CarPark dependency
+    client = _client_as(app, monkeypatch, _FakeUser(TEST_COMPANY_ID, is_admin=True))
+    r = client.get(f'/api/logistics/vehicles/{vid}')
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body['vehicle']['order_ref'] == 'AW-FISA-CP'
+    assert 'carpark' in body
+
+
+def test_detail_route_403_for_unpermitted_company(app, monkeypatch, require_real_db, logistics_cleanup):
+    vid = _logistics_vehicle(None)['id']  # car is in TEST_COMPANY_ID
+    # non-admin whose actable set does NOT include TEST_COMPANY_ID
+    monkeypatch.setattr(vehicles_routes, 'get_actable_company_ids', lambda _uid: {999})
+    client = _client_as(app, monkeypatch, _FakeUser(999, is_admin=False))
+    r = client.get(f'/api/logistics/vehicles/{vid}')
+    assert r.status_code == 403
+
+
+def test_detail_route_404_for_missing_vehicle(app, monkeypatch, require_real_db):
+    client = _client_as(app, monkeypatch, _FakeUser(TEST_COMPANY_ID, is_admin=True))
+    r = client.get('/api/logistics/vehicles/999000111')
+    assert r.status_code == 404
