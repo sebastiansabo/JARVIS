@@ -49,6 +49,18 @@ function safeHref(url: string | null | undefined): string | null {
   }
 }
 
+// Mirrors the register's doc_alert window (30 days). Keep in sync with
+// logistics/repositories/vehicle_repository._EXPIRY_WARN_DAYS.
+function docExpiryStatus(expiresOn: string | null): 'none' | 'expiring' | 'expired' {
+  if (!expiresOn) return 'none'
+  const exp = new Date(`${expiresOn}T00:00:00`)
+  if (Number.isNaN(exp.getTime())) return 'none'
+  const today = new Date(); today.setHours(0, 0, 0, 0)
+  const warn = new Date(today); warn.setDate(warn.getDate() + 30)
+  if (exp < today) return 'expired'
+  return exp <= warn ? 'expiring' : 'none'
+}
+
 export default function VehicleDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -365,6 +377,15 @@ function DocumenteCard({ documents, carparkCount, canWrite, vehicleId, onChanged
                   {d.title || d.document_type}<ExternalLink className="h-3 w-3" /></a>
               : <span className="font-medium">{d.title || d.document_type}</span>}
             <Badge variant="outline">{d.document_type}</Badge>
+            {(() => {
+              const s = docExpiryStatus(d.expires_on)
+              if (s === 'none') return null
+              return (
+                <Badge variant={s === 'expired' ? 'destructive' : 'secondary'}>
+                  {s === 'expired' ? 'expirat' : 'expiră curând'}
+                </Badge>
+              )
+            })()}
             {canWrite && (
               <Button size="icon" variant="ghost" className="ml-auto h-7 w-7 text-muted-foreground"
                 onClick={() => del.mutate(d.id)} aria-label="Șterge document">
@@ -385,11 +406,13 @@ function UploadDocumentDialog({ vehicleId, onClose, onDone }: { vehicleId: numbe
   const [documentType, setDocumentType] = useState('')
   const [title, setTitle] = useState('')
   const [file, setFile] = useState<File | null>(null)
+  const [expiresOn, setExpiresOn] = useState('')
   const upload = useMutation({
     mutationFn: () => {
       const fd = new FormData()
       fd.append('document_type', documentType.trim())
       if (title.trim()) fd.append('title', title.trim())
+      if (expiresOn) fd.append('expires_on', expiresOn)
       if (file) fd.append('file', file)
       return logisticsApi.uploadDocument(vehicleId, fd)
     },
@@ -414,6 +437,10 @@ function UploadDocumentDialog({ vehicleId, onClose, onDone }: { vehicleId: numbe
           <div className="space-y-1.5">
             <Label htmlFor="doc-file">Fișier</Label>
             <Input id="doc-file" type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="doc-expires">Expiră la</Label>
+            <Input id="doc-expires" type="date" value={expiresOn} onChange={(e) => setExpiresOn(e.target.value)} />
           </div>
         </div>
         <DialogFooter>

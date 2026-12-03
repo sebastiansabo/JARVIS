@@ -29,7 +29,7 @@ function detailFixture(overrides: Partial<VehicleDetailData> = {}): VehicleDetai
     checklist: { destinatie: 'Intern', items: ['Inspecție PDI'] },
     carpark: { matched: false, vin: null, costs: [], documents: [] },
     logistics_costs: [{ id: 10, cost_type: 'transport', description: null, amount: 1500, currency: 'EUR', incurred_on: null, created_at: '2026-11-27T08:00:00' }],
-    logistics_documents: [{ id: 20, document_type: 'talon', title: 'Talon', file_url: 'https://drive.example/talon', mime_type: 'application/pdf', created_at: '2026-11-27T08:00:00' }],
+    logistics_documents: [{ id: 20, document_type: 'talon', title: 'Talon', file_url: 'https://drive.example/talon', mime_type: 'application/pdf', expires_on: null, created_at: '2026-11-27T08:00:00' }],
     can_write: true,
     ...overrides,
   }
@@ -88,6 +88,17 @@ describe('VehicleDetail v2 (Fișa mașinii)', () => {
     await screen.findByText('Audi Q5')
     expect(screen.getByText('Evil')).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Evil/ })).not.toBeInTheDocument()
+  })
+
+  it('badges an expired document and the upload dialog has an expiry date field', async () => {
+    getVehicleDetail.mockResolvedValue(detailFixture({
+      logistics_documents: [{ id: 20, document_type: 'itp', title: 'ITP', file_url: 'https://x', mime_type: null, expires_on: '2020-01-01', created_at: '2026-11-27T08:00:00' }],
+    }))
+    renderDetail()
+    await screen.findByText('Audi Q5')
+    expect(screen.getByText(/expirat/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Încarcă document/ }))
+    expect(await screen.findByLabelText(/Expir[ăa] la/)).toBeInTheDocument()
   })
 
   it('hides add affordances when not can_write', async () => {

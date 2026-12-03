@@ -447,6 +447,7 @@ export interface LogisticsDocument {
   title: string | null
   file_url: string | null
   mime_type: string | null
+  expires_on: string | null
   created_at: string
 }
 
