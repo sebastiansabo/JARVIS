@@ -136,7 +136,10 @@ def update_channel_settings(channel_id):
     data = request.get_json()
     if not data:
         return jsonify({'success': False, 'error': 'No data'}), 400
-    channel = _svc.update_channel_settings(channel_id, data)
+    try:
+        channel = _svc.update_channel_settings(channel_id, data)
+    except ValueError as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
     return jsonify({'success': True, 'data': channel})
 
 

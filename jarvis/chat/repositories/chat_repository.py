@@ -302,10 +302,10 @@ class ChatRepository(BaseRepository):
         """Update channel settings columns."""
         sets = []
         params = []
-        for key in ('allow_member_posts', 'allow_reactions', 'allow_images', 'auto_delete_days', 'notify_mode', 'name', 'description', 'type', 'is_private', 'avatar_url'):
+        for key in ('allow_member_posts', 'allow_reactions', 'allow_images', 'auto_delete_days', 'notify_mode', 'name', 'description', 'type', 'is_private', 'avatar_url', 'forced_channels'):
             if key in settings:
                 sets.append(f'{key} = %s')
-                params.append(settings[key])
+                params.append(Json(settings[key]) if key == 'forced_channels' else settings[key])
         if not sets:
             return None
         sets.append('updated_at = CURRENT_TIMESTAMP')

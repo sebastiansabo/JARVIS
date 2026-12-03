@@ -147,6 +147,10 @@ class ChatService:
     # ── Channel Settings ─────────────────────────────────────
 
     def update_channel_settings(self, channel_id, settings):
+        if 'forced_channels' in settings:
+            forced = settings['forced_channels']
+            if not isinstance(forced, list) or not set(forced) <= {'in_app', 'push', 'email', 'sms'}:
+                raise ValueError('invalid forced_channels')
         return _repo.update_channel_settings(channel_id, settings)
 
     def clear_channel_history(self, channel_id):
