@@ -58,10 +58,14 @@ def _render_email_html(title, message, link):
             f'{btn}</div>')
 
 
-def _deliver_email(user_ids, title, message, link, category):
+def _deliver_email(user_ids, title, message, link, category, force=False):
     """Email recipients opted into the email channel for this category.
-    Fire-and-forget; never blocks or raises into the caller."""
-    recipients = _gate(user_ids, category, 'email')
+    Fire-and-forget; never blocks or raises into the caller.
+
+    ``force=True`` skips the per-user gate and emails everyone in
+    ``user_ids`` regardless of their email preference for this category.
+    """
+    recipients = list(user_ids) if force else _gate(user_ids, category, 'email')
     if not recipients:
         return
     try:
@@ -83,13 +87,17 @@ def _deliver_email(user_ids, title, message, link, category):
             logger.debug(f'notification email skipped for user {uid}: {e}')
 
 
-def _deliver_sms(user_ids, title, message, category):
+def _deliver_sms(user_ids, title, message, category, force=False):
     """SMS recipients opted into the sms channel for this category (mandatory
-    forces it). Fire-and-forget; never blocks or raises into the caller."""
+    forces it). Fire-and-forget; never blocks or raises into the caller.
+
+    ``force=True`` is passed through as ``bypass_rules`` to
+    ``send_sms_to_users``, skipping its per-user preference gate.
+    """
     try:
         from .sms_service import send_sms_to_users
         body = f'{title}: {message}' if message else title
-        send_sms_to_users(list(user_ids), body[:320], category=category)
+        send_sms_to_users(list(user_ids), body[:320], category=category, bypass_rules=force)
     except Exception as e:
         logger.debug(f'SMS delivery skipped ({category}): {e}')
 
@@ -127,19 +135,26 @@ def notify_user(user_id, title, message=None, link=None,
 
 def notify_users(user_ids, title, message=None, link=None,
                  entity_type=None, entity_id=None, type='info',
-                 category='system', send_push=True):
+                 category='system', send_push=True, force_channels=None):
     """Send the same in-app notification to multiple users.
 
     By default also fires an FCM push. Callers that send their own push
     afterwards (e.g. ``notify_with_push``, which attaches a data payload)
     pass ``send_push=False`` so the user doesn't receive two pushes.
+
+    ``force_channels``: optional set/iterable subset of
+    ``{'in_app', 'push', 'email', 'sms'}`` (or ``None``). Each surface named
+    in it skips its per-user preference gate and delivers to all of
+    ``user_ids``; surfaces not named behave exactly as before.
     """
     if not user_ids:
         return []
+    fc = set(force_channels or ())
     results = []
     # In-app gate: insert only for users who haven't disabled in-app for this
-    # category. Push below still targets the full list (its own gate applies).
-    in_app_ids = _gate(user_ids, category, 'in_app')
+    # category (unless forced). Push below still targets the full list (its
+    # own gate applies).
+    in_app_ids = list(user_ids) if 'in_app' in fc else _gate(user_ids, category, 'in_app')
     if in_app_ids:
         try:
             results = _repo.create_bulk(
@@ -154,40 +169,46 @@ def notify_users(user_ids, title, message=None, link=None,
     if send_push:
         try:
             from .push_service import send_push_to_users
-            send_push_to_users(list(user_ids), title, message or title, category=category)
+            send_push_to_users(list(user_ids), title, message or title, category=category,
+                               force='push' in fc)
         except Exception as e:
             logger.debug(f'Push notifications skipped for {len(user_ids)} users: {e}')
 
     # Email + SMS channels (opt-in; independent of the in-app/push choices above)
-    _deliver_email(user_ids, title, message, link, category)
-    _deliver_sms(user_ids, title, message, category)
+    _deliver_email(user_ids, title, message, link, category, force='email' in fc)
+    _deliver_sms(user_ids, title, message, category, force='sms' in fc)
 
     return results
 
 
 def notify_with_push(user_ids, title, message=None, link=None,
                      entity_type=None, entity_id=None, type='info',
-                     push_data=None, category='system'):
+                     push_data=None, category='system', force_channels=None):
     """Send in-app notifications AND FCM push to multiple users.
 
     Args:
         push_data: optional dict of string key-value pairs sent as FCM data payload
                    (e.g. {'channel_id': '5', 'type': 'announcement'})
         category: notification category slug for push pipeline (default 'system')
+        force_channels: optional set/iterable subset of
+            ``{'in_app', 'push', 'email', 'sms'}`` (or ``None``); see
+            ``notify_users`` for the per-surface bypass semantics.
     """
     if not user_ids:
         return []
+    fc = set(force_channels or ())
 
     # In-app notifications — suppress its push; we send our own below with
     # the data payload attached (avoids a duplicate FCM push per call).
     results = notify_users(user_ids, title, message, link, entity_type, entity_id, type,
-                           category=category, send_push=False)
+                           category=category, send_push=False, force_channels=fc)
 
     # Push notifications (fire-and-forget, never block the request)
     try:
         from .push_service import send_push_to_users
         push_body = message or title
-        send_push_to_users(list(user_ids), title, push_body, data=push_data, category=category)
+        send_push_to_users(list(user_ids), title, push_body, data=push_data, category=category,
+                           force='push' in fc)
     except Exception as e:
         logger.error(f'Failed to send push notifications: {e}')
 
