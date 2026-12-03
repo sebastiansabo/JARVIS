@@ -21,6 +21,10 @@ from .vehicles import _user_company_id, logistics_required, _vehicle_repo
 
 logger = logging.getLogger('jarvis.logistics')
 
+# Cap uploads (mirrors carpark/routes/documents.py's _MAX_UPLOAD_BYTES) so an
+# authenticated user can't exhaust worker memory / abuse storage with a huge file.
+_MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15MB
+
 _doc_repo = LogisticsDocumentRepository()
 
 
@@ -44,9 +48,14 @@ def upload_vehicle_document(vehicle_id):
         document_type = request.form.get('document_type')
         if not document_type:
             return jsonify({'error': 'document_type is required'}), 400
+        too_big = jsonify({'error': f'Fișier prea mare (max {_MAX_UPLOAD_BYTES // (1024 * 1024)} MB)'}), 413
+        if request.content_length and request.content_length > _MAX_UPLOAD_BYTES + 1024 * 1024:
+            return too_big  # reject early before buffering an oversized body
         filename = secure_filename(uploaded.filename or 'document')
         key = f'logistics/vehicles/{vehicle_id}/{uuid.uuid4().hex}-{filename}'
         data = uploaded.read()
+        if len(data) > _MAX_UPLOAD_BYTES:
+            return too_big  # backstop (nothing uploaded yet → no orphan)
         spaces_service.upload(data, key, uploaded.mimetype or 'application/octet-stream')
         try:
             doc = _doc_repo.create({

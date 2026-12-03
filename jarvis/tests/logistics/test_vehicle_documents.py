@@ -140,6 +140,21 @@ def test_document_link_mode_rejects_bare_storage_key(app, monkeypatch, require_r
     assert LogisticsDocumentRepository().list_by_vehicle(vid) == []
 
 
+def test_document_upload_rejects_oversized_file(app, monkeypatch, require_real_db, logistics_cleanup):
+    import logistics.routes.documents as docs_routes
+    monkeypatch.setattr(docs_routes.spaces_service, 'is_enabled', lambda: True)
+    monkeypatch.setattr(docs_routes, '_MAX_UPLOAD_BYTES', 16)  # tiny cap for the test
+    vid = _seed_vehicle()
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    r = client.post(
+        f'/api/logistics/vehicles/{vid}/documents',
+        data={'document_type': 'civ', 'file': (io.BytesIO(b'x' * 64), 'big.pdf')},
+        content_type='multipart/form-data',
+    )
+    assert r.status_code == 413
+    assert LogisticsDocumentRepository().list_by_vehicle(vid) == []  # nothing stored
+
+
 def test_document_write_blocked_for_other_company(app, monkeypatch, require_real_db, logistics_cleanup):
     vid = _seed_vehicle()  # vehicle in TEST_COMPANY_ID
     client = _client_as(app, monkeypatch, _OTHER_COMPANY)
