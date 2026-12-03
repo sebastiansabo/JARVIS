@@ -7,23 +7,18 @@ the DB row fails). LINK MODE (JSON `file_url`) stores an external link. Spaces m
 be enabled for upload mode; link mode always works.
 """
 import logging
-import uuid
 from urllib.parse import urlparse
 
 from flask import request, jsonify
 from flask_login import login_required, current_user
-from werkzeug.utils import secure_filename
 
 from logistics import logistics_bp
 from logistics.repositories.document_repository import LogisticsDocumentRepository
 from core.services import spaces_service
 from .vehicles import _user_company_id, logistics_required, _vehicle_repo
+from ._uploads import store_upload, cleanup_key, SpacesDisabled, UploadTooLarge
 
 logger = logging.getLogger('jarvis.logistics')
-
-# Cap uploads (mirrors carpark/routes/documents.py's _MAX_UPLOAD_BYTES) so an
-# authenticated user can't exhaust worker memory / abuse storage with a huge file.
-_MAX_UPLOAD_BYTES = 15 * 1024 * 1024  # 15MB
 
 _doc_repo = LogisticsDocumentRepository()
 
@@ -43,34 +38,25 @@ def upload_vehicle_document(vehicle_id):
 
     uploaded = request.files.get('file') if request.files else None
     if uploaded is not None:
-        if not spaces_service.is_enabled():
-            return jsonify({'error': 'Stocarea de fișiere nu este configurată'}), 400
         document_type = request.form.get('document_type')
         if not document_type:
             return jsonify({'error': 'document_type is required'}), 400
-        too_big = jsonify({'error': f'Fișier prea mare (max {_MAX_UPLOAD_BYTES // (1024 * 1024)} MB)'}), 413
-        if request.content_length and request.content_length > _MAX_UPLOAD_BYTES + 1024 * 1024:
-            return too_big  # reject early before buffering an oversized body
-        filename = secure_filename(uploaded.filename or 'document')
-        key = f'logistics/vehicles/{vehicle_id}/{uuid.uuid4().hex}-{filename}'
-        data = uploaded.read()
-        if len(data) > _MAX_UPLOAD_BYTES:
-            return too_big  # backstop (nothing uploaded yet → no orphan)
-        spaces_service.upload(data, key, uploaded.mimetype or 'application/octet-stream')
+        try:
+            key, size = store_upload(uploaded, vehicle_id)
+        except SpacesDisabled:
+            return jsonify({'error': 'Stocarea de fișiere nu este configurată'}), 400
+        except UploadTooLarge:
+            return jsonify({'error': 'Fișier prea mare (max 15 MB)'}), 413
         try:
             doc = _doc_repo.create({
                 'vehicle_id': vehicle_id, 'company_id': caller,
                 'document_type': document_type, 'title': request.form.get('title'),
-                'file_url': key, 'mime_type': uploaded.mimetype, 'file_size': len(data),
+                'file_url': key, 'mime_type': uploaded.mimetype, 'file_size': size,
                 'uploaded_by': getattr(current_user, 'id', None),
                 'expires_on': request.form.get('expires_on') or None,
             })
         except Exception as e:
-            # Orphan guard: the object is in Spaces but the row failed — remove it.
-            try:
-                spaces_service.delete(key)
-            except Exception:
-                logger.error('Failed to clean orphaned Spaces object %s', key, exc_info=True)
+            cleanup_key(key)  # orphan guard: object stored but the row failed
             logger.error('Document upload create failed (vehicle_id=%s): %s', vehicle_id, e, exc_info=True)
             return jsonify({'error': 'Internal error'}), 500
         return jsonify({'document': doc}), 201

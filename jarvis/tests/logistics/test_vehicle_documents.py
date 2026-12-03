@@ -153,9 +153,9 @@ def test_document_link_mode_rejects_bare_storage_key(app, monkeypatch, require_r
 
 
 def test_document_upload_rejects_oversized_file(app, monkeypatch, require_real_db, logistics_cleanup):
-    import logistics.routes.documents as docs_routes
-    monkeypatch.setattr(docs_routes.spaces_service, 'is_enabled', lambda: True)
-    monkeypatch.setattr(docs_routes, '_MAX_UPLOAD_BYTES', 16)  # tiny cap for the test
+    from logistics.routes import _uploads
+    monkeypatch.setattr(_uploads.spaces_service, 'is_enabled', lambda: True)
+    monkeypatch.setattr(_uploads, '_MAX_UPLOAD_BYTES', 16)  # tiny cap for the test
     vid = _seed_vehicle()
     client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
     r = client.post(
