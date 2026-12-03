@@ -197,6 +197,13 @@ def create_task_route():
         'due_at': body.get('due_at'),
         'company_id': caller_company_id,
     }
+    # Îngrijire-write path (Fișa "Adaugă îngrijire"): forward status + measured
+    # result only when provided, so an omitted status keeps the schema default
+    # ('De făcut') instead of being overwritten with NULL. 'Efectuat acum' sends
+    # status='Finalizat' + measured_result; 'Programează' sends due_at only.
+    for optional in ('status', 'measured_result'):
+        if body.get(optional) is not None:
+            data[optional] = body[optional]
 
     try:
         task = _task_repo.create_task(data)

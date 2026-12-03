@@ -211,4 +211,10 @@ def get_vehicle_detail(vehicle_id):
         return jsonify({'error': 'Not found'}), 404
     if not _can_read_company(detail['vehicle'].get('company_id')):
         abort(make_response(jsonify({'error': 'Company not permitted'}), 403))
+    # Writes (add cost / upload document / add îngrijire) stay strictly
+    # own-company — the cross-company tenant switcher is read-only. The frontend
+    # hides the add/upload affordances when can_write is false.
+    detail['can_write'] = (
+        detail['vehicle'].get('company_id') == getattr(current_user, 'company_id', None)
+    )
     return jsonify(detail), 200

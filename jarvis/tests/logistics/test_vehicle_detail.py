@@ -258,3 +258,21 @@ def test_detail_route_404_for_missing_vehicle(app, monkeypatch, require_real_db)
     client = _client_as(app, monkeypatch, _FakeUser(TEST_COMPANY_ID, is_admin=True))
     r = client.get('/api/logistics/vehicles/999000111')
     assert r.status_code == 404
+
+
+def test_detail_can_write_true_for_own_company(app, monkeypatch, require_real_db, logistics_cleanup):
+    vid = _logistics_vehicle(None)['id']  # car in TEST_COMPANY_ID
+    monkeypatch.setattr(vehicles_routes, 'get_actable_company_ids', lambda _uid: {TEST_COMPANY_ID})
+    client = _client_as(app, monkeypatch, _FakeUser(TEST_COMPANY_ID, is_admin=False))
+    r = client.get(f'/api/logistics/vehicles/{vid}')
+    assert r.status_code == 200
+    assert r.get_json()['can_write'] is True
+
+
+def test_detail_can_write_false_for_cross_company_viewer(app, monkeypatch, require_real_db, logistics_cleanup):
+    vid = _logistics_vehicle(None)['id']  # car in TEST_COMPANY_ID
+    # Admin in a different company may READ any car but must not get write rights.
+    client = _client_as(app, monkeypatch, _FakeUser(999, is_admin=True))
+    r = client.get(f'/api/logistics/vehicles/{vid}')
+    assert r.status_code == 200
+    assert r.get_json()['can_write'] is False
