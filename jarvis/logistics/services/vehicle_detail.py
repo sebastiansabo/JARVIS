@@ -55,6 +55,69 @@ def build_core_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
     }
 
 
+def build_vehicle_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
+    """Full Fișa: the core logistics sections plus a read-only `carpark`
+    section (Costuri + Documente) matched by exact VIN across any company.
+
+    Returns None when the vehicle doesn't exist. The CarPark section degrades to
+    `{matched: False, ...}` on a missing/blank VIN, no CarPark match, or any
+    CarPark/Spaces read error — never raising out of the whole Fișa.
+    """
+    detail = build_core_detail(vehicle_id)
+    if detail is None:
+        return None
+    detail['carpark'] = _carpark_section(detail['vehicle'].get('vin'))
+    return detail
+
+
+def _carpark_section(vin) -> Dict[str, Any]:
+    """CarPark cost lines + documents for the car whose VIN matches `vin`.
+
+    Match is exact on a non-empty VIN, across any company (owner-approved — the
+    group treats the car as one asset). Document `file_url`s are presigned.
+    """
+    empty = {'matched': False, 'vin': vin, 'costs': [], 'documents': []}
+    if not vin:
+        return empty
+    try:
+        # Imported lazily to avoid import-time coupling to CarPark.
+        from carpark.repositories.vehicle_repository import VehicleRepository
+        from carpark.repositories.cost_line_repository import CostLineRepository
+        from carpark.repositories.document_repository import DocumentRepository
+
+        cp_vehicle = VehicleRepository().get_by_vin(vin)
+        if cp_vehicle is None:
+            return empty
+
+        cost_repo = CostLineRepository()
+        costs = cost_repo.get_lines_by_vehicle(cp_vehicle['id'])
+        for line in costs:
+            line['costs'] = cost_repo.get_costs_by_line(line['id'])
+
+        documents = DocumentRepository().list_for_vehicle(cp_vehicle['id'])
+        for doc in documents:
+            if doc.get('file_url'):
+                doc['file_url'] = _presign(doc['file_url'])
+
+        return {
+            'matched': True,
+            'vin': vin,
+            'carpark_vehicle_id': cp_vehicle['id'],
+            'costs': costs,
+            'documents': documents,
+        }
+    except Exception as e:
+        logger.warning('Fișa CarPark section failed for vin=%r: %s', vin, e)
+        return empty
+
+
+def _presign(ref: str) -> str:
+    """Presign a stored document ref into a fetchable URL (http(s)/data refs
+    pass through unchanged). Isolated so tests can stub the Spaces boundary."""
+    from carpark.services.photo_urls import public_photo_url
+    return public_photo_url(ref)
+
+
 def _location_name(location_id) -> Optional[str]:
     if not location_id:
         return None

@@ -26,9 +26,40 @@ from logistics.repositories.location_repository import (  # noqa: E402
     LocationRepository,
     PositionRepository,
 )
-from logistics.services.vehicle_detail import build_core_detail  # noqa: E402
+from logistics.services import vehicle_detail as vd_module  # noqa: E402
+from logistics.services.vehicle_detail import (  # noqa: E402
+    build_core_detail,
+    build_vehicle_detail,
+)
+
+from database import get_db, get_cursor, release_db  # noqa: E402
+import pytest  # noqa: E402
 
 from .conftest import TEST_COMPANY_ID  # noqa: E402
+
+_FISA_VIN = 'FISATESTVIN000001'  # 17 chars, sentinel — never a real car
+
+
+@pytest.fixture
+def logistics_loc_cleanup(require_real_db):
+    """Clear this sentinel company's locations before AND after — logistics
+    locations have a globally-unique `code`, and `logistics_cleanup` only clears
+    vehicles, so a seeded location would otherwise collide across runs.
+    Positions cascade via logistics_positions.location_id ON DELETE CASCADE.
+    Deletes vehicles first (vehicles.location_id has no ON DELETE CASCADE), so
+    the order relative to `logistics_cleanup` doesn't matter."""
+    def _wipe():
+        conn = get_db()
+        try:
+            cur = get_cursor(conn)
+            cur.execute('DELETE FROM logistics_vehicles WHERE company_id = %s', (TEST_COMPANY_ID,))
+            cur.execute('DELETE FROM logistics_locations WHERE company_id = %s', (TEST_COMPANY_ID,))
+            conn.commit()
+        finally:
+            release_db(conn)
+    _wipe()
+    yield
+    _wipe()
 
 
 def _seed_full_vehicle():
@@ -59,7 +90,7 @@ def _seed_full_vehicle():
     return veh['id']
 
 
-def test_build_core_detail_assembles_all_logistics_sections(require_real_db, logistics_cleanup):
+def test_build_core_detail_assembles_all_logistics_sections(require_real_db, logistics_cleanup, logistics_loc_cleanup):
     vid = _seed_full_vehicle()
     detail = build_core_detail(vid)
 
@@ -77,3 +108,96 @@ def test_build_core_detail_assembles_all_logistics_sections(require_real_db, log
 
 def test_build_core_detail_returns_none_for_missing_vehicle(require_real_db, logistics_cleanup):
     assert build_core_detail(999_000_111) is None
+
+
+# ── Layer 2: CarPark Costuri + Documente by VIN ──
+
+@pytest.fixture
+def carpark_fisa_cleanup(require_real_db):
+    """Delete the sentinel CarPark vehicle after the test — its cost lines and
+    documents cascade (ON DELETE CASCADE)."""
+    yield
+    conn = get_db()
+    try:
+        cur = get_cursor(conn)
+        cur.execute('DELETE FROM carpark_vehicles WHERE vin = %s', (_FISA_VIN,))
+        conn.commit()
+    finally:
+        release_db(conn)
+
+
+def _seed_carpark_car_with_costs_and_docs(documents):
+    """Seed a CarPark vehicle on the sentinel VIN + one cost line + the given
+    documents (list of {document_type,title,file_url}). Returns carpark id."""
+    from carpark.repositories.cost_line_repository import CostLineRepository
+    from carpark.repositories.document_repository import DocumentRepository
+
+    conn = get_db()
+    try:
+        cur = get_cursor(conn)
+        cur.execute(
+            'INSERT INTO carpark_vehicles (vin, brand, model) VALUES (%s, %s, %s) RETURNING id',
+            (_FISA_VIN, 'Audi', 'A4'))
+        cp_id = cur.fetchone()['id']
+        conn.commit()
+    finally:
+        release_db(conn)
+
+    CostLineRepository().create_line(cp_id, 'transport', planned_amount=1500, currency='EUR')
+    for d in documents:
+        DocumentRepository().create(cp_id, d)
+    return cp_id
+
+
+def _logistics_vehicle(vin):
+    return LogisticsVehicleRepository().create_vehicle({
+        'order_ref': 'AW-FISA-CP', 'model': 'Audi A4', 'vin': vin,
+        'destinatie': 'AAP', 'company_id': TEST_COMPANY_ID})
+
+
+def test_carpark_section_empty_when_vin_null(require_real_db, logistics_cleanup):
+    vid = _logistics_vehicle(None)['id']
+    carpark = build_vehicle_detail(vid)['carpark']
+    assert carpark['matched'] is False
+    assert carpark['costs'] == []
+    assert carpark['documents'] == []
+
+
+def test_carpark_costs_and_docs_matched_by_vin(require_real_db, logistics_cleanup, carpark_fisa_cleanup):
+    _seed_carpark_car_with_costs_and_docs([
+        {'document_type': 'talon', 'title': 'Talon', 'file_url': 'https://drive.example/talon'},
+    ])
+    vid = _logistics_vehicle(_FISA_VIN)['id']
+
+    carpark = build_vehicle_detail(vid)['carpark']
+    assert carpark['matched'] is True
+    assert len(carpark['costs']) >= 1
+    # an http(s) link passes through presign unchanged
+    assert carpark['documents'][0]['file_url'] == 'https://drive.example/talon'
+
+
+def test_carpark_documents_presigned(require_real_db, logistics_cleanup, carpark_fisa_cleanup, monkeypatch):
+    monkeypatch.setattr(vd_module, '_presign', lambda ref: f'signed::{ref}')
+    _seed_carpark_car_with_costs_and_docs([
+        {'document_type': 'civ', 'title': 'CIV', 'file_url': 'logistics/civ.pdf'},
+    ])
+    vid = _logistics_vehicle(_FISA_VIN)['id']
+
+    carpark = build_vehicle_detail(vid)['carpark']
+    assert carpark['documents'][0]['file_url'] == 'signed::logistics/civ.pdf'
+
+
+def test_carpark_section_degrades_on_error(require_real_db, logistics_cleanup, monkeypatch):
+    from carpark.repositories.vehicle_repository import VehicleRepository
+
+    def _boom(self, vin):
+        raise RuntimeError('carpark down')
+
+    monkeypatch.setattr(VehicleRepository, 'get_by_vin', _boom)
+    vid = _logistics_vehicle(_FISA_VIN)['id']
+
+    detail = build_vehicle_detail(vid)
+    assert detail['carpark']['matched'] is False
+    # the core sections still render — no exception bubbled up
+    assert detail['vehicle']['order_ref'] == 'AW-FISA-CP'
+    assert 'history' in detail
