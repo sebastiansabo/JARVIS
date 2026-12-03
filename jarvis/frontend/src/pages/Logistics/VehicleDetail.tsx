@@ -36,6 +36,19 @@ function fmtDate(value: string | null | undefined): string {
   return d.toLocaleString('ro-RO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
+// Only ever link to http(s) — a stored URL must never become a javascript:/data:
+// href. The backend already enforces http(s) for logistics documents; this is
+// defense-in-depth at the render boundary.
+function safeHref(url: string | null | undefined): string | null {
+  if (!url) return null
+  try {
+    const p = new URL(url, window.location.origin)
+    return p.protocol === 'http:' || p.protocol === 'https:' ? p.href : null
+  } catch {
+    return null
+  }
+}
+
 export default function VehicleDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
@@ -346,8 +359,8 @@ function DocumenteCard({ documents, carparkCount, canWrite, vehicleId, onChanged
         ? <p className="py-2 text-sm text-muted-foreground">Fără documente de logistică.</p>
         : documents.map((d) => (
           <div key={d.id} className="flex items-center gap-2 border-b py-2 text-sm last:border-b-0">
-            {d.file_url
-              ? <a href={d.file_url} target="_blank" rel="noreferrer"
+            {safeHref(d.file_url)
+              ? <a href={safeHref(d.file_url)!} target="_blank" rel="noopener noreferrer"
                   className="flex items-center gap-1 font-medium text-primary hover:underline">
                   {d.title || d.document_type}<ExternalLink className="h-3 w-3" /></a>
               : <span className="font-medium">{d.title || d.document_type}</span>}

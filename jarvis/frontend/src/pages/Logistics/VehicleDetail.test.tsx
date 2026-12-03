@@ -80,6 +80,16 @@ describe('VehicleDetail v2 (Fișa mașinii)', () => {
     await waitFor(() => expect(addCost).toHaveBeenCalledWith(5, expect.objectContaining({ cost_type: 'transport', amount: 250 })))
   })
 
+  it('never renders a non-http(s) document URL as a clickable link (XSS guard)', async () => {
+    getVehicleDetail.mockResolvedValue(detailFixture({
+      logistics_documents: [{ id: 20, document_type: 'talon', title: 'Evil', file_url: 'javascript:alert(1)', mime_type: null, created_at: '2026-11-27T08:00:00' }],
+    }))
+    renderDetail()
+    await screen.findByText('Audi Q5')
+    expect(screen.getByText('Evil')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Evil/ })).not.toBeInTheDocument()
+  })
+
   it('hides add affordances when not can_write', async () => {
     getVehicleDetail.mockResolvedValue(detailFixture({ can_write: false }))
     renderDetail()
