@@ -126,6 +126,20 @@ def test_document_upload_orphan_cleanup_on_db_failure(app, monkeypatch, require_
     assert 'key' in deleted  # the orphaned Spaces object was cleaned up
 
 
+def test_document_link_mode_rejects_bare_storage_key(app, monkeypatch, require_real_db, logistics_cleanup):
+    """Security: link mode must only accept an external http(s) URL. A bare
+    object-storage key would otherwise be presigned (reading an arbitrary
+    private object) and deletable — an IDOR. Server keys come from upload mode."""
+    vid = _seed_vehicle()
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    r = client.post(f'/api/logistics/vehicles/{vid}/documents', json={
+        'document_type': 'talon', 'file_url': 'carpark/vehicles/999/secret.pdf',
+    })
+    assert r.status_code == 400
+    # nothing persisted
+    assert LogisticsDocumentRepository().list_by_vehicle(vid) == []
+
+
 def test_document_write_blocked_for_other_company(app, monkeypatch, require_real_db, logistics_cleanup):
     vid = _seed_vehicle()  # vehicle in TEST_COMPANY_ID
     client = _client_as(app, monkeypatch, _OTHER_COMPANY)

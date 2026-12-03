@@ -70,11 +70,14 @@ def build_vehicle_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
     detail = build_core_detail(vehicle_id)
     if detail is None:
         return None
-    # Presign the logistics-own documents the same way the CarPark section does
-    # (http(s)/data links pass through _presign unchanged, Spaces keys get signed).
+    # Presign the logistics-own documents (http(s)/data links pass through
+    # unchanged; our own Spaces keys get signed). Only ever sign an external link
+    # or a key under this module's prefix — never an arbitrary key, so a stray
+    # value can't be turned into a readable URL for someone else's object.
     for doc in detail['logistics_documents']:
-        if doc.get('file_url'):
-            doc['file_url'] = _presign(doc['file_url'])
+        url = doc.get('file_url')
+        if url and (url.startswith(('http://', 'https://', 'data:')) or url.startswith('logistics/')):
+            doc['file_url'] = _presign(url)
     detail['carpark'] = _carpark_section(detail['vehicle'].get('vin'))
     return detail
 

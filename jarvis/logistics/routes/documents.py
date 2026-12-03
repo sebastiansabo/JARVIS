@@ -8,6 +8,7 @@ be enabled for upload mode; link mode always works.
 """
 import logging
 import uuid
+from urllib.parse import urlparse
 
 from flask import request, jsonify
 from flask_login import login_required, current_user
@@ -67,6 +68,12 @@ def upload_vehicle_document(vehicle_id):
     body = request.get_json(silent=True) or {}
     if not body.get('document_type'):
         return jsonify({'error': 'document_type is required'}), 400
+    # Link mode must be an absolute external http(s) URL — NEVER a bare storage
+    # key. A key here would otherwise be presigned (arbitrary private-object read)
+    # and deletable (arbitrary-object delete). Server keys come from upload mode.
+    parsed = urlparse(body.get('file_url') or '')
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+        return jsonify({'error': 'file_url trebuie să fie un link http(s) absolut'}), 400
     try:
         doc = _doc_repo.create({
             'vehicle_id': vehicle_id, 'company_id': caller,
@@ -96,7 +103,9 @@ def delete_vehicle_document(doc_id):
         return jsonify({'error': 'Forbidden'}), 403
     file_url = doc.get('file_url')
     _doc_repo.delete(doc_id)
-    if file_url and not file_url.startswith(('http://', 'https://', 'data:')):
+    # Only ever delete a Spaces object this module created (under its own
+    # prefix) — never an arbitrary key that somehow reached the column.
+    if file_url and file_url.startswith('logistics/'):
         try:
             spaces_service.delete(file_url)
         except Exception:
