@@ -150,28 +150,28 @@ describe('TimeGrid', () => {
     expect(screen.queryByTestId(/tg-cluster-/)).toBeNull()
   })
 
-  it('renders exactly 3 concurrent sessions side-by-side (boundary, no fallback)', () => {
-    const evs: TimeGridEvent[] = [1, 2, 3].map((id) => (
+  it('renders exactly 5 concurrent sessions side-by-side (boundary, no fallback)', () => {
+    const evs: TimeGridEvent[] = [1, 2, 3, 4, 5].map((id) => (
       { id, dayKey: todayKey, startMin: 720, endMin: 780, color: 'c', title: `P${id}` }
     ))
     render(<TimeGrid dayCols={[today]} events={evs} onEventClick={vi.fn()} />)
     expect(screen.getByTestId('tg-block-1')).toBeInTheDocument()
-    expect(screen.getByTestId('tg-block-3')).toBeInTheDocument()
+    expect(screen.getByTestId('tg-block-5')).toBeInTheDocument()
     expect(screen.queryByTestId(/tg-cluster-/)).toBeNull()
   })
 
-  it('falls back to the collapsed cluster + popup when 4+ sessions are concurrent', () => {
-    const evs: TimeGridEvent[] = [1, 2, 3, 4].map((id) => (
+  it('falls back to the collapsed cluster + popup when 6+ sessions are concurrent', () => {
+    const evs: TimeGridEvent[] = [1, 2, 3, 4, 5, 6].map((id) => (
       { id, dayKey: todayKey, startMin: 720, endMin: 780, color: 'bg-blue-100 text-blue-700', title: `P${id}` }
     ))
     render(<TimeGrid dayCols={[today]} events={evs} onEventClick={vi.fn()} />)
     const cluster = screen.getByTestId('tg-cluster-1')
-    expect(within(cluster).getByTestId('tg-cluster-count')).toHaveTextContent('4')
+    expect(within(cluster).getByTestId('tg-cluster-count')).toHaveTextContent('6')
     expect(screen.queryByTestId('tg-block-1')).toBeNull()
     fireEvent.click(cluster)
     const list = screen.getByTestId('tg-cluster-list')
-    expect(within(list).getByText('4 sesiuni în acest interval')).toBeInTheDocument()
-    expect(within(list).getByTestId('tg-clusteritem-4')).toBeInTheDocument()
+    expect(within(list).getByText('6 sesiuni în acest interval')).toBeInTheDocument()
+    expect(within(list).getByTestId('tg-clusteritem-6')).toBeInTheDocument()
   })
 
   it('opens the clicked lane block’s own session', () => {

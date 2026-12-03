@@ -26,7 +26,7 @@ const SNAP_MIN = 30
 // Day view: overlapping sessions split the slot into this many side-by-side
 // lanes at most; a cluster with more concurrent sessions collapses to one cell
 // + popup instead (too thin to read side-by-side, esp. on a phone).
-const MAX_LANES = 3
+const MAX_LANES = 5
 // Pointer movement (px) below which a press+release on a draggable block is a
 // click (open), not a move.
 const DRAG_THRESHOLD_PX = 4
