@@ -16,6 +16,10 @@ from logistics.repositories._scope import _NO_SCOPE, company_scope_clause
 # dict value bound for one of these columns must be wrapped in Json().
 VEHICLE_JSONB_FIELDS = {'confirmed_fields'}
 
+# A document within this many days of expiry badges "expiră curând" (vs
+# "expirat" once past). Must stay in sync with the daily expiry alert.
+_EXPIRY_WARN_DAYS = 30
+
 # Fields a caller may set via create_vehicle()/update_vehicle() (whitelist —
 # mirrors carpark's VEHICLE_UPDATABLE_FIELDS pattern). `id`, `created_at`,
 # `updated_at` are server-controlled and excluded.
@@ -246,7 +250,18 @@ class LogisticsVehicleRepository(BaseRepository):
                 v.id, v.model AS vehicul, v.order_ref AS comanda,
                 l.name AS locatie, p.code AS pozitie,
                 v.destinatie, v.etapa_parc, v.predare, v.vin,
-                v.location_id, v.position_id
+                v.location_id, v.position_id,
+                (SELECT json_build_object('action', t.action, 'due_at', t.due_at)
+                   FROM logistics_tasks t
+                   WHERE t.vehicle_id = v.id AND t.status <> 'Finalizat'
+                     AND t.due_at IS NOT NULL
+                   ORDER BY t.due_at ASC LIMIT 1) AS next_task,
+                (SELECT CASE
+                   WHEN bool_or(d.expires_on < CURRENT_DATE) THEN 'expired'
+                   WHEN bool_or(d.expires_on <= CURRENT_DATE + {_EXPIRY_WARN_DAYS}) THEN 'expiring'
+                   ELSE 'none' END
+                   FROM logistics_vehicle_documents d
+                   WHERE d.vehicle_id = v.id AND d.expires_on IS NOT NULL) AS doc_alert
             FROM logistics_vehicles v
             LEFT JOIN logistics_locations l ON v.location_id = l.id
             LEFT JOIN logistics_positions p ON v.position_id = p.id
