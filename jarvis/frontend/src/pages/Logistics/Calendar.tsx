@@ -4,7 +4,6 @@ import { toast } from 'sonner'
 import { CalendarDays, ChevronLeft, ChevronRight, Plus } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { Input } from '@/components/ui/input'
@@ -23,18 +22,21 @@ import {
   SelectContent,
   SelectItem,
 } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
 import { logisticsApi, type CalendarAppointment } from '@/api/logistics'
 import { useLogisticsCompanyScope } from '@/stores/logisticsStore'
-import { formatDueTime } from './Kanban.helpers'
+import TimeGrid from '@/pages/Hub/TimeGrid'
 import { extractErrorMessage } from './Parc.helpers'
 import {
-  mondayOf,
-  weekDates,
-  addWeeks,
   toDateParam,
-  formatDayHeading,
-  formatWeekRangeLabel,
-  groupAppointmentsByDay,
+  type CalView,
+  viewRange,
+  dayColsFor,
+  shiftAnchor,
+  rangeLabel,
+  appointmentToEvent,
+  monthGridWeeks,
+  typeColor,
   distinctResources,
   filterAppointmentsByResource,
   NEW_APPOINTMENT_TYPES,
@@ -45,44 +47,56 @@ import {
   type NewAppointmentType,
 } from './Calendar.helpers'
 
-function AppointmentRow({ appt }: { appt: CalendarAppointment }) {
+const VIEW_OPTIONS: readonly [CalView, string][] = [['day', 'Zi'], ['week', 'Săptămână'], ['month', 'Lună']]
+const MONTH_DOW = ['Lun', 'Mar', 'Mie', 'Joi', 'Vin', 'Sâm', 'Dum']
+const MAX_CHIPS = 4
+
+function MonthCell({ date, anchorMonth, appointments }: {
+  date: Date
+  anchorMonth: number
+  appointments: CalendarAppointment[]
+}) {
+  const isToday = toDateParam(date) === toDateParam(new Date())
+  const inMonth = date.getMonth() === anchorMonth
   return (
-    <div className="flex items-center gap-3 border-b py-2 text-sm last:border-b-0">
-      <span className="w-12 shrink-0 tabular-nums text-muted-foreground">{formatDueTime(appt.time)}</span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-medium">{appt.title}</p>
-        <p className="truncate text-xs text-muted-foreground">
-          {appt.resource}
-          {appt.vehicle_model && (
-            <>
-              <span className="text-muted-foreground/60"> · </span>
-              {appt.vehicle_model}
-            </>
-          )}
-        </p>
+    <div className={cn(
+      'min-h-20 border border-border/60 p-1 text-xs',
+      !inMonth && 'bg-muted/30 text-muted-foreground',
+      isToday && 'border-primary/60 bg-primary/5',
+    )}>
+      <div className="mb-0.5 font-medium tabular-nums">{date.getDate()}</div>
+      <div className="space-y-0.5">
+        {appointments.slice(0, MAX_CHIPS).map((appt) => (
+          <div key={appt.id} className={cn('truncate rounded px-1', typeColor(appt.type))} title={appt.title}>
+            {appt.title}
+          </div>
+        ))}
+        {appointments.length > MAX_CHIPS && (
+          <div className="text-muted-foreground">+{appointments.length - MAX_CHIPS}</div>
+        )}
       </div>
     </div>
   )
 }
 
-function DayCard({ date, appointments }: { date: Date; appointments: CalendarAppointment[] }) {
-  const isToday = toDateParam(date) === toDateParam(new Date())
+function MonthGrid({ anchor, byDay }: { anchor: Date; byDay: Map<string, CalendarAppointment[]> }) {
+  const cells = useMemo(() => monthGridWeeks(anchor).flat(), [anchor])
   return (
-    <Card className={isToday ? 'border-primary/50' : undefined}>
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center justify-between text-sm font-medium capitalize">
-          <span>{formatDayHeading(date)}</span>
-          {isToday && <span className="text-xs font-normal text-primary">Azi</span>}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        {appointments.length === 0 ? (
-          <p className="py-2 text-sm text-muted-foreground">Fără programări</p>
-        ) : (
-          appointments.map((appt) => <AppointmentRow key={appt.id} appt={appt} />)
-        )}
-      </CardContent>
-    </Card>
+    <div className="overflow-hidden rounded-lg border">
+      <div className="grid grid-cols-7 border-b bg-muted/40 text-center text-xs font-medium text-muted-foreground">
+        {MONTH_DOW.map((d) => <div key={d} className="py-1.5">{d}</div>)}
+      </div>
+      <div className="grid grid-cols-7">
+        {cells.map((date) => (
+          <MonthCell
+            key={toDateParam(date)}
+            date={date}
+            anchorMonth={anchor.getMonth()}
+            appointments={byDay.get(toDateParam(date)) ?? []}
+          />
+        ))}
+      </div>
+    </div>
   )
 }
 
@@ -189,23 +203,31 @@ function NewAppointmentDialog({
   )
 }
 
-/** The Calendar tab of the unified Parc workspace (ParcWorkspace.tsx owns
- * the page-level title + the Azi/Status/Parc/Calendar/Setări tab bar; this
- * renders only the `calendar` tab's own content). A week-view agenda backed
- * by `GET /api/logistics/calendar?from&to` (see jarvis/logistics/routes/
- * calendar.py) -- appointments are tasks with a scheduled `due_at`, each
- * shown as time · title · resource under its own day. Week navigation and
- * the resource filter are local component state, not URL params (same
- * choice Kanban.tsx's filters made -- ParcWorkspace's `?tab=` is the only
- * bit of state that lives in the querystring). */
+/** The Calendar tab of the unified Parc workspace (ParcWorkspace.tsx owns the
+ * page title + tab bar; this renders only the `calendar` tab's content). A
+ * Zi/Săptămână/Lună calendar backed by `GET /api/logistics/calendar?from&to`
+ * (jarvis/logistics/routes/calendar.py). Day/week reuse the shared Hub
+ * `TimeGrid` (appointments are task `due_at` deadlines → short blocks, untimed
+ * ones in the all-day band); month renders a lightweight day-cell grid.
+ * View + anchor are local state (the view persists in localStorage); the
+ * resource filter and "Programare nouă" dialog carry over from the old agenda.
+ */
 export function ParcCalendar() {
   const queryClient = useQueryClient()
-  const [weekStart, setWeekStart] = useState(() => mondayOf(new Date()))
+  const [view, setView] = useState<CalView>(() => {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('logistics-cal-view') : null
+    return saved === 'day' || saved === 'week' || saved === 'month' ? saved : 'week'
+  })
+  const [anchor, setAnchor] = useState(() => new Date())
   const [resourceFilter, setResourceFilter] = useState('')
 
-  const week = useMemo(() => weekDates(weekStart), [weekStart])
-  const from = toDateParam(week[0])
-  const to = toDateParam(week[6])
+  function changeView(next: CalView) {
+    setView(next)
+    try { localStorage.setItem('logistics-cal-view', next) } catch { /* ignore */ }
+  }
+
+  const { from, to } = useMemo(() => viewRange(view, anchor), [view, anchor])
+  const dayCols = useMemo(() => dayColsFor(view, anchor), [view, anchor])
 
   const scope = useLogisticsCompanyScope()
 
@@ -220,28 +242,29 @@ export function ParcCalendar() {
     () => filterAppointmentsByResource(appointments, resourceFilter),
     [appointments, resourceFilter],
   )
-  const grouped = useMemo(() => groupAppointmentsByDay(visibleAppointments, week), [visibleAppointments, week])
+  const events = useMemo(() => visibleAppointments.map(appointmentToEvent), [visibleAppointments])
+  const byDay = useMemo(() => {
+    const map = new Map<string, CalendarAppointment[]>()
+    for (const appt of visibleAppointments) {
+      const list = map.get(appt.day) ?? []
+      list.push(appt)
+      map.set(appt.day, list)
+    }
+    return map
+  }, [visibleAppointments])
 
-  function goToPrevWeek() {
-    setWeekStart((prev) => addWeeks(prev, -1))
-  }
-  function goToNextWeek() {
-    setWeekStart((prev) => addWeeks(prev, 1))
-  }
-  function goToToday() {
-    setWeekStart(mondayOf(new Date()))
-  }
+  function goPrev() { setAnchor((a) => shiftAnchor(view, a, -1)) }
+  function goNext() { setAnchor((a) => shiftAnchor(view, a, 1)) }
+  function goToday() { setAnchor(new Date()) }
 
   // ── "Programare nouă" create dialog ─────────────────────────────────────
   const [dialogOpen, setDialogOpen] = useState(false)
   const [form, setForm] = useState<NewAppointmentFormState>(EMPTY_NEW_APPOINTMENT_FORM)
 
-  // Vehicle options for the dialog's picker -- only fetched once the dialog
-  // is actually open, so the Calendar tab's normal load doesn't pay for a
-  // second request it usually doesn't need. Deliberately NOT scoped by the
-  // tenant switcher: creating a task is an own-company WRITE (the backend
-  // 403s a vehicle from another tenant), so the picker must only offer the
-  // caller's own-company vehicles regardless of the "Toate Companiile" view.
+  // Vehicle options for the dialog's picker -- fetched only while the dialog
+  // is open. Deliberately NOT scoped by the tenant switcher: creating a task
+  // is an own-company WRITE (backend 403s another tenant's vehicle), so the
+  // picker offers only the caller's own-company vehicles.
   const { data: vehiclesData } = useQuery({
     queryKey: ['logistics', 'vehicles', 'all-for-new-appointment'],
     queryFn: () => logisticsApi.listVehicles(),
@@ -268,13 +291,11 @@ export function ParcCalendar() {
     },
   })
 
-  function openDialog() {
-    setForm(EMPTY_NEW_APPOINTMENT_FORM)
+  function openDialog(prefillDueAt?: string) {
+    setForm({ ...EMPTY_NEW_APPOINTMENT_FORM, dueAt: prefillDueAt ?? '' })
     setDialogOpen(true)
   }
-  function closeDialog() {
-    setDialogOpen(false)
-  }
+  function closeDialog() { setDialogOpen(false) }
   function handleFieldChange(patch: Partial<NewAppointmentFormState>) {
     setForm((prev) => ({ ...prev, ...patch }))
   }
@@ -290,7 +311,7 @@ export function ParcCalendar() {
           <h2 className="text-lg font-semibold tracking-tight">Calendar</h2>
           <p className="text-sm text-muted-foreground">Rezervări, deplasări și disponibilitate</p>
         </div>
-        <Button type="button" onClick={openDialog}>
+        <Button type="button" onClick={() => openDialog()}>
           <Plus className="h-4 w-4" />
           Programare nouă
         </Button>
@@ -298,27 +319,45 @@ export function ParcCalendar() {
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1">
-          <Button type="button" variant="outline" size="icon" onClick={goToPrevWeek} aria-label="Săptămâna precedentă">
+          <Button type="button" variant="outline" size="icon" onClick={goPrev} aria-label="Perioada precedentă">
             <ChevronLeft className="h-4 w-4" />
           </Button>
-          <Button type="button" variant="outline" onClick={goToToday}>Azi</Button>
-          <Button type="button" variant="outline" size="icon" onClick={goToNextWeek} aria-label="Săptămâna următoare">
+          <Button type="button" variant="outline" onClick={goToday}>Azi</Button>
+          <Button type="button" variant="outline" size="icon" onClick={goNext} aria-label="Perioada următoare">
             <ChevronRight className="h-4 w-4" />
           </Button>
           <span className="ml-2 text-sm font-medium capitalize text-muted-foreground">
-            {formatWeekRangeLabel(weekStart)}
+            {rangeLabel(view, anchor)}
           </span>
         </div>
 
-        <Select value={resourceFilter || 'all'} onValueChange={(v) => setResourceFilter(v === 'all' ? '' : v)}>
-          <SelectTrigger className="w-full sm:w-52" aria-label="Resursă">
-            <SelectValue placeholder="Toate resursele" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">Toate resursele</SelectItem>
-            {resourceOptions.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
-          </SelectContent>
-        </Select>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
+            {VIEW_OPTIONS.map(([v, label]) => (
+              <button
+                key={v}
+                type="button"
+                onClick={() => changeView(v)}
+                className={cn(
+                  'rounded-md px-3 py-1 text-sm font-medium transition-colors',
+                  view === v ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <Select value={resourceFilter || 'all'} onValueChange={(v) => setResourceFilter(v === 'all' ? '' : v)}>
+            <SelectTrigger className="w-full sm:w-52" aria-label="Resursă">
+              <SelectValue placeholder="Toate resursele" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Toate resursele</SelectItem>
+              {resourceOptions.map((r) => <SelectItem key={r} value={r}>{r}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
 
       {error ? (
@@ -328,15 +367,17 @@ export function ParcCalendar() {
           description={extractErrorMessage(error)}
         />
       ) : isPending ? (
-        <div className="space-y-2">
-          {week.map((date) => <Skeleton key={toDateParam(date)} className="h-24 w-full rounded-lg" />)}
-        </div>
+        <Skeleton className="h-96 w-full rounded-lg" />
+      ) : view === 'month' ? (
+        <MonthGrid anchor={anchor} byDay={byDay} />
       ) : (
-        <div className="space-y-3">
-          {week.map((date) => (
-            <DayCard key={toDateParam(date)} date={date} appointments={grouped[toDateParam(date)] ?? []} />
-          ))}
-        </div>
+        <TimeGrid
+          dayCols={dayCols}
+          events={events}
+          onEventClick={() => { /* read-only: deadlines open nothing this phase */ }}
+          onSlotAdd={(departure) => openDialog(departure)}
+          pxPerHour={view === 'day' ? 112 : undefined}
+        />
       )}
 
       <NewAppointmentDialog
