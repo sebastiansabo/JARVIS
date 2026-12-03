@@ -40,3 +40,18 @@ class LogisticsDocumentRepository(BaseRepository):
 
     def delete(self, doc_id: int) -> int:
         return self.execute('DELETE FROM logistics_vehicle_documents WHERE id = %s', (doc_id,))
+
+    def list_expiring(self, warn_days: int = 30) -> List[Dict[str, Any]]:
+        """Documents already expired or expiring within `warn_days`, joined with
+        their vehicle (order_ref/model) — feeds the daily expiry alert."""
+        return self.query_all(
+            '''
+            SELECT d.id, d.company_id, d.document_type, d.title, d.expires_on,
+                   d.vehicle_id, v.order_ref, v.model
+            FROM logistics_vehicle_documents d
+            JOIN logistics_vehicles v ON v.id = d.vehicle_id
+            WHERE d.expires_on IS NOT NULL AND d.expires_on <= CURRENT_DATE + %s
+            ORDER BY d.expires_on ASC
+            ''',
+            (warn_days,),
+        )

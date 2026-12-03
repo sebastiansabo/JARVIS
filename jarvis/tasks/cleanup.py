@@ -133,6 +133,19 @@ def start_scheduler():
         coalesce=True,
     )
 
+    # Daily logistics document-expiry alert (08:00). Best-effort inside the job;
+    # no-op unless LOGISTICS_ALERT_RECIPIENTS is set.
+    from logistics.services.expiry_alerts import send_expiry_alerts
+    scheduler.add_job(
+        send_expiry_alerts,
+        'cron',
+        hour=8,
+        id='logistics_doc_expiry',
+        replace_existing=True,
+        misfire_grace_time=3600,
+        coalesce=True,
+    )
+
     scheduler.add_job(
         reindex_rag_documents,
         'interval',
