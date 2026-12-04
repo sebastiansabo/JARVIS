@@ -18,7 +18,7 @@ TASK_JSONB_FIELDS = {'measured_result'}
 TASK_FIELDS = {
     'vehicle_id', 'action', 'type', 'location_id', 'position_id',
     'assignee', 'due_at', 'status', 'block_reason', 'block_next_action',
-    'measured_result', 'source_event_id', 'company_id',
+    'measured_result', 'source_event_id', 'recurrence_days', 'company_id',
 }
 
 # Kanban status that means "this task is done" — used by

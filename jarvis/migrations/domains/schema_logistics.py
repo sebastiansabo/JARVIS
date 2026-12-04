@@ -137,6 +137,10 @@ def create_schema_logistics(conn, cursor):
             -- (so an ETA-update event can be traced back to the task it moved).
             source_event_id INTEGER REFERENCES logistics_intake_events(id) ON DELETE SET NULL,
 
+            -- Recurring-task cadence: NULL = one-time; N = repeats every N days
+            -- (completing a recurrent task rolls the next occurrence forward).
+            recurrence_days INTEGER,
+
             company_id INTEGER,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -146,6 +150,8 @@ def create_schema_logistics(conn, cursor):
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_ltask_status ON logistics_tasks(status)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_ltask_type ON logistics_tasks(type)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_ltask_company ON logistics_tasks(company_id)')
+    # recurring-task cadence (added after launch)
+    cursor.execute('ALTER TABLE logistics_tasks ADD COLUMN IF NOT EXISTS recurrence_days INTEGER')
 
     # ── Vehicle history: audit trail, one row per state change. ──
     cursor.execute('''
