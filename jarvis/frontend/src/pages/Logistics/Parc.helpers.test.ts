@@ -127,7 +127,7 @@ describe('extractErrorMessage', () => {
 })
 
 // ── register next-task + doc-expiry columns ──
-import { nextTaskLabel, docAlertBadge } from './Parc.helpers'
+import { nextTaskLabel, docAlertBadge, checklistBadge } from './Parc.helpers'
 
 describe('nextTaskLabel', () => {
   it('formats the next planned task action + date', () => {
@@ -149,6 +149,12 @@ describe('docAlertBadge', () => {
   })
   it('none → null (no badge)', () => {
     expect(docAlertBadge('none')).toBeNull()
+  })
+
+  it('checklistBadge shows remaining count, null when complete', () => {
+    expect(checklistBadge(2)?.label).toBe('Checklist: 2 rămase')
+    expect(checklistBadge(1)?.label).toBe('Checklist: 1 rămas')
+    expect(checklistBadge(0)).toBeNull()
   })
   it('names the document when a label is given, capitalized', () => {
     expect(docAlertBadge('expired', 'rca')?.label).toBe('Rca expirat')

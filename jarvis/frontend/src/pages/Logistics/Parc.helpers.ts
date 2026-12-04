@@ -150,3 +150,13 @@ export function docAlertBadge(
   if (status === 'expiring') return { label: named ? `${named} expiră` : 'Document expiră', variant: 'secondary' }
   return null
 }
+
+/** Badge for the register's checklist-gate column (warning-only), or null when
+ *  the destination checklist is complete. */
+export function checklistBadge(
+  remaining: number,
+): { label: string; variant: 'secondary' } | null {
+  if (!remaining || remaining < 1) return null
+  const noun = remaining === 1 ? 'rămas' : 'rămase'
+  return { label: `Checklist: ${remaining} ${noun}`, variant: 'secondary' }
+}

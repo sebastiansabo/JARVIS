@@ -35,6 +35,7 @@ import {
   extractErrorMessage,
   nextTaskLabel,
   docAlertBadge,
+  checklistBadge,
   type ParcFiltersState,
 } from './Parc.helpers'
 
@@ -270,7 +271,14 @@ export function ParcList() {
                   <TableCell>
                     {(() => {
                       const b = docAlertBadge(row.doc_alert, row.doc_alert_label)
-                      return b ? <Badge variant={b.variant}>{b.label}</Badge> : <span className="text-muted-foreground">—</span>
+                      const c = checklistBadge(row.checklist_remaining)
+                      if (!b && !c) return <span className="text-muted-foreground">—</span>
+                      return (
+                        <div className="flex flex-wrap gap-1">
+                          {b && <Badge variant={b.variant}>{b.label}</Badge>}
+                          {c && <Badge variant={c.variant}>{c.label}</Badge>}
+                        </div>
+                      )
                     })()}
                   </TableCell>
                 </TableRow>
