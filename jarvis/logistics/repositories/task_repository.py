@@ -142,8 +142,10 @@ class TaskRepository(BaseRepository):
                          company for Admin, []=nothing, [ids]=IN); supersedes
                          company_id when present (see company_scope_clause)
 
-        Each card dict has exactly 9 keys: id, title, type, vehicle_model,
-        order_ref, location_name, position_code, assignee, due_at.
+        Each card dict has these keys: id, title, type, vehicle_id,
+        vehicle_model, order_ref, destinatie, location_name, position_code,
+        assignee, due_at. (`vehicle_id`/`destinatie` back the Flux 01 reception
+        dialog — CMR upload + destinatie checklist template, Task 10.)
         `title` is the task's `action` column; `location_name`/
         `position_code` come from the VEHICLE's current location/bay (joined
         tasks -> vehicles -> locations/positions) -- not the task's own
@@ -185,7 +187,7 @@ class TaskRepository(BaseRepository):
         sql = f'''
             SELECT
                 t.id, t.action AS title, t.type, t.status,
-                v.model AS vehicle_model, v.order_ref,
+                v.id AS vehicle_id, v.model AS vehicle_model, v.order_ref, v.destinatie,
                 l.name AS location_name, p.code AS position_code,
                 t.assignee, t.due_at
             FROM logistics_tasks t

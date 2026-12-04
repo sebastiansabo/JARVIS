@@ -80,8 +80,10 @@ export interface KanbanCard {
   id: number
   title: string
   type: string
+  vehicle_id: number
   vehicle_model: string | null
   order_ref: string
+  destinatie: string | null
   location_name: string | null
   position_code: string | null
   assignee: string | null

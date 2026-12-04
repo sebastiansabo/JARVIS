@@ -48,14 +48,10 @@ import {
   distinctLocationNames,
   isBlockFormValid,
   buildMoveContext,
-  EMPTY_RECEPTION_FORM,
-  isReceptionFormValid,
-  buildReceptionContext,
   EMPTY_MEASURED_FORM,
   isMeasuredFormValid,
   buildMeasuredContext,
   type KanbanFiltersState,
-  type ReceptionFormState,
   type MeasuredFormState,
 } from './Kanban.helpers'
 import { extractErrorMessage } from './Parc.helpers'
@@ -358,7 +354,6 @@ export function ParcBoard() {
   const [blockNextAction, setBlockNextAction] = useState('')
 
   const [pendingReception, setPendingReception] = useState<PendingReception | null>(null)
-  const [receptionForm, setReceptionForm] = useState<ReceptionFormState>(EMPTY_RECEPTION_FORM)
 
   const [pendingMeasured, setPendingMeasured] = useState<PendingMeasured | null>(null)
   const [measuredForm, setMeasuredForm] = useState<MeasuredFormState>(EMPTY_MEASURED_FORM)
@@ -378,7 +373,6 @@ export function ParcBoard() {
       setBlockResponsible('')
       setBlockNextAction('')
       setPendingReception(null)
-      setReceptionForm(EMPTY_RECEPTION_FORM)
       setPendingMeasured(null)
       setMeasuredForm(EMPTY_MEASURED_FORM)
     },
@@ -395,7 +389,6 @@ export function ParcBoard() {
       return
     }
     if (toStatus === 'Finalizat' && card.type === 'Recepție') {
-      setReceptionForm(EMPTY_RECEPTION_FORM)
       setPendingReception({ card })
       return
     }
@@ -424,17 +417,9 @@ export function ParcBoard() {
     setPendingReception(null)
   }
 
-  function handleReceptionFieldChange(field: keyof ReceptionFormState, value: string) {
-    setReceptionForm((prev) => ({ ...prev, [field]: value }))
-  }
-
-  function handleReceptionConfirm() {
-    if (!pendingReception || !isReceptionFormValid(receptionForm)) return
-    moveMutation.mutate({
-      card: pendingReception.card,
-      toStatus: 'Finalizat',
-      ctx: buildReceptionContext(receptionForm),
-    })
+  function handleReceptionConfirm(ctx: MoveTaskContext) {
+    if (!pendingReception) return
+    moveMutation.mutate({ card: pendingReception.card, toStatus: 'Finalizat', ctx })
   }
 
   function handleMeasuredCancel() {
@@ -580,9 +565,7 @@ export function ParcBoard() {
 
       <ConfirmReceptionDialog
         pending={pendingReception}
-        form={receptionForm}
         isPending={moveMutation.isPending}
-        onFieldChange={handleReceptionFieldChange}
         onCancel={handleReceptionCancel}
         onConfirm={handleReceptionConfirm}
       />

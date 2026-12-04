@@ -40,11 +40,19 @@ def upload_vehicle_photo(vehicle_id):
         return jsonify({'error': 'Stocarea de fișiere nu este configurată'}), 400
     except UploadTooLarge:
         return jsonify({'error': 'Fișier prea mare (max 15 MB)'}), 413
+    # Optional link to a damage record (Flux 01: overview/detail photos for a
+    # CMR damage recorded at reception). Ignored unless a valid int is sent.
+    damage_id = request.form.get('damage_id') if request.form else None
+    try:
+        damage_id = int(damage_id) if damage_id not in (None, '') else None
+    except (TypeError, ValueError):
+        damage_id = None
     try:
         photo = _photo_repo.create({
             'vehicle_id': vehicle_id, 'company_id': caller, 'url': key,
             'caption': request.form.get('caption'), 'file_size': size,
             'uploaded_by': getattr(current_user, 'id', None),
+            'damage_id': damage_id,
         })
     except Exception as e:
         cleanup_key(key)

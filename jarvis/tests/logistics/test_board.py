@@ -66,10 +66,12 @@ def test_groups_tasks_into_four_columns_with_counts(require_real_db, logistics_c
     assert card['vehicle_model'] == 'Audi A4'
     assert card['order_ref'] == 'AW-TEST-7001'
     assert card['assignee'] == 'Logistică'
-    # Card shape is exactly these 9 keys (Task 8's move handler relies on
-    # `id` -- and on no extra/missing keys shifting the contract).
+    # Card shape is exactly these keys (Task 8's move handler relies on
+    # `id` -- and on no extra/missing keys shifting the contract). Flux 01
+    # added `vehicle_id` + `destinatie` so the reception dialog can upload the
+    # CMR and fetch the destinatie checklist template (Task 10).
     assert set(card.keys()) == {
-        'id', 'title', 'type', 'vehicle_model', 'order_ref',
+        'id', 'title', 'type', 'vehicle_id', 'vehicle_model', 'order_ref', 'destinatie',
         'location_name', 'position_code', 'assignee', 'due_at',
     }
 

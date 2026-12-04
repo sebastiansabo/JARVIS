@@ -49,12 +49,18 @@ def create_vehicle_damage(vehicle_id):
         except UploadTooLarge:
             return jsonify({'error': 'Fișier prea mare (max 15 MB)'}), 413
 
+    # Flux 01: the reception dialog records a 'Daună CMR' damage; any other
+    # caller defaults to 'Altă daună' (DAMAGE_FIELDS/schema default).
+    source = request.form.get('source') if request.form else None
+    damage_data = {
+        'vehicle_id': vehicle_id, 'company_id': caller, 'zone': zone,
+        'description': description, 'severity': request.form.get('severity'),
+        'photo_url': photo_url, 'created_by': getattr(current_user, 'id', None),
+    }
+    if source:
+        damage_data['source'] = source
     try:
-        damage = _damage_repo.create({
-            'vehicle_id': vehicle_id, 'company_id': caller, 'zone': zone,
-            'description': description, 'severity': request.form.get('severity'),
-            'photo_url': photo_url, 'created_by': getattr(current_user, 'id', None),
-        })
+        damage = _damage_repo.create(damage_data)
     except Exception as e:
         if photo_url:
             cleanup_key(photo_url)
