@@ -2,7 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:executing-plans. Steps use `- [ ]`.
 > Save this file as `docs/superpowers/plans/2026-12-04-jarvis-parc-flux-01-masina-noua-client-direct.md`.
-> Per `docs/CLAUDE.md`: this is a plan. Do not start implementing until the owner says so. The decisions in section 3 are settled, except the one reading flagged under D1.
+> Scope: the whole plan, in `sebastiansabo/JARVIS` only. The jarvis-alpha side is implemented separately (by another agent) against `docs/integrations/jarvis-alpha-parc-contract.md`; this plan builds and tests every endpoint that contract names. Do not touch the jarvis-alpha repo.
+> The decisions in section 3 are settled. Execute task by task, in order, one commit per task.
 
 **Repos:** `sebastiansabo/JARVIS` (Parc: UI at `/app/service/parc` → `jarvis/frontend/src/pages/Logistics/`, backend `jarvis/logistics/`) and `sebastiansabo/jarvis-alpha` (the Dispo table). This plan extends the existing Parc code: reception dialog, Kanban, VIN-linked damage records, tenant checks. It replaces none of it.
 
@@ -52,10 +53,10 @@ New status names in the UI ("Recepție deschisă", "Numere blocate", "Accesoriu 
 | Work items | `logistics_tasks` with types `Recepție, Îngrijire, Programare, Documente, Predare`, Kanban board, history on every move | No notion of flow steps or dependencies between tasks |
 | Checklists | `logistics_checklists`: one template per `destinatie` | Template only, no per-vehicle completion |
 | Notifications | `core.notifications.notify.notify_user / notify_users` | Not used by logistics for these events |
-| Dispo table | Lives in **jarvis-alpha** (`components/disponent-optimised/`, `lib/disponent-optimised/`). Status options include `În tranzit către dealer`, `Intrare Curtici`, `În stoc`, `Livrat dealer`, `Livrat client`. Columns include VIN, `Consilier de vânzări`, `Destinație client` (Intern/Extern), `Tip stoc` (Comandă, Stoc AW, Test drive, Custodie), `Livrare dealer`, `Livrare client` | jarvis-alpha has **no** call to Parc yet. The Parc intake endpoint exists but nothing feeds it from the Dispo table. Existing pattern to copy: `app/api/disponent-optimised/carpark-sync/route.ts` + `lib/jarvis-carpark.ts` (jarvis-alpha calls JARVIS, never the reverse) |
+| Dispo table | Lives in **jarvis-alpha** (`components/disponent-optimised/`, `lib/disponent-optimised/`). Status options include `În tranzit către dealer`, `Intrare Curtici`, `În stoc`, `Livrat dealer`, `Livrat client`. Columns include VIN, `Consilier de vânzări`, `Destinație client` (Intern/Extern), `Tip stoc` (Comandă, Stoc AW, Test drive, Custodie), `Livrare dealer`, `Livrare client` | jarvis-alpha has **no** call to Parc yet. The Parc intake endpoint exists but nothing feeds it from the Dispo table. jarvis-alpha calls JARVIS, never the reverse (as its CarPark sync does today); its side is built separately against the contract file |
 | UI | `pages/Logistics/`: Parc register, Kanban, Azi, Calendar, `VehicleDetail` tabs (Sinteză, Pregătire, Îngrijire, Poze & Daune, Istoric), `ConfirmReceptionDialog` | No delivery tab, no blocker display |
 
-Mapping of the flow's terms to real data: "Tranzit" list = Dispo rows with status `În tranzit către dealer`; full Curtici stock = rows with status `Intrare Curtici`; "Delivered to dealer" = status `Livrat dealer` plus the `Livrare dealer` date; sales person = `Consilier de vânzări`; entry into the flow = `Livrare dealer` filled in (D1).
+Mapping of the flow's terms to real data: "Tranzit" list = Dispo rows with status `În tranzit către dealer`; full Curtici stock = rows with status `Intrare Curtici`; "Delivered to dealer" = status `Livrat dealer` plus the `Livrare dealer` date; sales person = `Consilier de vânzări`; entry into the flow = whichever Dispo status is selected as trigger in Setări (D1).
 
 Design consequence: all traffic between the two apps is initiated by jarvis-alpha, as it is today for CarPark. Reuse the task board as the execution surface and the `predare` column as the readiness axis. Add facts (delivery request, accessories, repair state), and compute readiness from facts in one service. Do not add a parallel workflow engine.
 
@@ -65,12 +66,35 @@ Design consequence: all traffic between the two apps is initiated by jarvis-alph
 
 | # | Decision | Consequence in this plan |
 |---|---|---|
-| D1 | A car enters the flow through the Dispo table's `Livrare dealer` field: once Dispo fills it in, the car is on its way from Curtici to the dealer. | Task 5b pushes every row with a VIN and a filled `Livrare dealer` that is not yet `Livrat dealer`; the date becomes the Parc ETA. `Tip stoc` is carried as data, not used as the entry filter. **Reading to verify with the owner before Task 5b:** "Livrare dealer" is taken as the date column; if the status `În tranzit către dealer` was meant, only the selector in `parc-service.ts` changes. |
-| D2, D3 | The Dispo table lives in jarvis-alpha. | jarvis-alpha initiates all traffic (Task 5b); Parc mirrors Curtici rows for the VIN lookup and exposes outbound events. |
+| D1 | The Dispo status that makes a car enter the flow is **a setting**, not code. Parc receives the list of Dispo statuses from jarvis-alpha and Setări lets an admin choose which status triggers entry. | Task 5c: status catalog endpoint, status-role settings (`intrare_flux`, `stoc_curtici`, `livrat_dealer`), and a generic `Status Dispo` intake rule that resolves the role from the settings. No Dispo status string is hardcoded in Parc. |
+| D2, D3 | The Dispo table lives in jarvis-alpha. | jarvis-alpha initiates all traffic (built separately from the contract file); Parc mirrors Curtici rows for the VIN lookup and exposes outbound events. |
 | D4 | The two-day notice is a **warning only**, never a rejection. | Task 7. Counted in calendar days. |
 | D5 | `Consilier de vânzări` is already mapped to a JARVIS user inside jarvis-alpha. | The feed sends `sales_user_id` and the advisor name; Parc does no name matching. A row without a mapped user falls back to the Dispo group for notifications. |
 | D6 | "Dispo" is a group of users. | JARVIS has roles but no user-group table, so Task 1 adds `logistics_group_members` and Setări → Utilizatori gets a group editor. The same groups (`Dispo`, `Logistică`, `Vânzări`, `Service`) drive notifications and who may close which step. |
 | D7 | Sales access to Parc is gated. | A separate permission, off by default, opens only the delivery surface (request, date change, accessories list, documents). It does not grant `can_access_logistics`. |
+
+---
+
+## 4. Where the flows split
+
+All cars share one trunk: feed entry, arrival, VIN and CMR check, inspection, damage handling, `Livrat dealer` (Phase A). The split happens at one point only: **when the reception is confirmed**, by the car's destination. Before that point nothing differs; after it each destination has its own steps, checklist and ready rules.
+
+| Destination (business) | Parc `destinatie` today | Dispo data that identifies it | Status in this plan |
+|---|---|---|---|
+| New car for a direct client | `Intern` | `Tip stoc = Comandă`, `Destinație client = Intern` | **Flux 01, fully specified here** |
+| Car for export | `Export` | `Destinație client = Extern` | Branch reserved, steps not yet defined by the owner |
+| Car delivered in another city | none | not identified yet | Not a separate branch by default: Flux 01 plus a transport leg and a delivery location on the delivery request. Owner to confirm. |
+| Car for the showroom | `Expunere` | `Tip stoc = Stoc AW` | Branch reserved, steps not yet defined |
+| Car stocked in the backyard | none (`etapa_parc = 'În stoc'`) | `Tip stoc = Stoc AW` | Branch reserved; needs a `Stoc` destination value |
+| Second-hand (Audi Approved :plus) | `AAP` | — | Branch reserved |
+
+Mechanism, so Flux 01 is not hardcoded:
+
+- One registry `logistics/flows.py`: `FLOWS[destinatie] = {steps, dependencies, blocker_kinds, needs_delivery_request}`. Flux 01 is the entry for `Intern`. Step and blocker names live in `logistics/flow_steps.py`.
+- `services/delivery.py` creates tasks from the registry entry of the car's destination, never from a fixed list.
+- `services/readiness.py` evaluates only the blocker kinds the car's flow declares. A destination with no registry entry reports `ready: false` with blocker `flux_nedefinit`, so an undefined flow can never reach `Pregătit de predare` by accident.
+- The destination is set from the feed (`destinatie` in the payload, derived in jarvis-alpha from `Tip stoc` and `Destinație client`) and can be corrected by Logistics at reception. Changing it after tasks exist is a deliberate action with history, and re-creates the open tasks from the new flow.
+- The existing per-destination checklist template (`logistics_checklists`) stays the inspection and preparation checklist source for each branch.
 
 ---
 
@@ -93,13 +117,16 @@ Design consequence: all traffic between the two apps is initiated by jarvis-alph
 - **Readiness is computed in one place** (`services/readiness.py`) and every path that sets `Pregătit de predare` goes through it. *(Tasks 6, 9)*
 - **A date change never clears or closes a blocker.** Dedicated test. *(Task 7)*
 - **The two-day notice only warns.** A request inside 2 days is saved, flagged and visible to Dispo and Logistics; no code path rejects on it. *(Task 7)*
-- **jarvis-alpha stays the only writer of the Dispo table.** Parc never calls jarvis-alpha; it exposes events that jarvis-alpha pulls. *(Tasks 5, 5b)*
+- **jarvis-alpha stays the only writer of the Dispo table.** Parc never calls jarvis-alpha; it exposes events that jarvis-alpha pulls. *(Task 5)*
+- **No Dispo status string decides behaviour in code.** Entry, Curtici mirror and the return status come from settings. *(Task 5c)*
+- **The contract file matches the routes.** Every example in it is replayed by a test. *(Task 5d)*
 - **Open repair blocks ready and handover, but not a provisional request.** *(Tasks 4, 6, 7)*
 - **Reception stays atomic** after the new checks are added; a failed CMR or checklist check writes nothing. *(Task 2)*
 - **Cosmetics cannot finish before the technical check passes.** *(Task 8)*
 - **Plates cannot be marked ready without both documents and a warranty date; plates date equals warranty date, not separately editable.** *(Task 8)*
 - **Unmatched VIN reception later merges with the feed row instead of duplicating.** *(Task 3)*
 - **Tenant guards** on every new route. *(all)*
+- **No Flux 01 step list outside `logistics/flows.py`.** Task creation and readiness read the registry; a destination without an entry cannot become ready. *(Tasks 6, 7)*
 - **Group and permission gates:** only `Service` closes a repair or the technical check, only `Dispo` sets the warranty date, only `Logistică` marks ready; a user with only `can_request_delivery` reaches the delivery surface and nothing else. *(Tasks 1, 4, 8, 9, 11)*
 
 ---
@@ -117,6 +144,7 @@ Design consequence: all traffic between the two apps is initiated by jarvis-alph
 - [ ] `logistics_vehicle_photos`: `damage_id INTEGER REFERENCES logistics_vehicle_damages(id) ON DELETE SET NULL`.
 - [ ] New `logistics_group_members (id, company_id, group_name, user_id, created_at)`, unique on `(company_id, group_name, user_id)`; `group_name` in `Dispo`, `Logistică`, `Vânzări`, `Service`. Repository `group_repository.py` with `members(company_id, group)` and `is_member(user_id, group)`; `routes/users.py` gets `PUT /api/logistics/groups/<group>/members` (full logistics access required, own-company users only).
 - [ ] `roles`: `ADD COLUMN IF NOT EXISTS can_request_delivery BOOLEAN DEFAULT FALSE`. No auto-sync from other flags. A decorator `delivery_surface_required` accepts `can_access_logistics` or `can_request_delivery`.
+- [ ] New `logistics_dispo_statuses (id, company_id, status VARCHAR(100), position INTEGER, updated_at)`, unique on `(company_id, status)`; and `logistics_dispo_status_map (id, company_id, role VARCHAR(30), status VARCHAR(100), updated_by, updated_at)`, unique on `(company_id, role, status)`; `role` in `intrare_flux`, `stoc_curtici`, `livrat_dealer`.
 - [ ] New `logistics_dispo_stock` (mirror of Dispo rows still in the Curtici stock, used only for the VIN lookup: `vin, order_ref, model, dispo_status, sales_advisor_name, company_id, updated_at`, unique on `company_id, vin`), `logistics_delivery_requests`, `logistics_delivery_accessories`, `logistics_outbound_events` (shapes in Tasks 5, 7, 8).
 - [ ] Green, commit `feat(logistics): schema for Flux 01 (reception, damage lifecycle, delivery)`.
 
@@ -135,7 +163,7 @@ Design consequence: all traffic between the two apps is initiated by jarvis-alph
 **Files:** Create `routes/reception.py`, register in `logistics/__init__.py`; Modify `repositories/vehicle_repository.py`, `services/rules.py`; Test `tests/logistics/test_reception_lookup.py`.
 
 - [ ] Failing tests: `GET /api/logistics/reception/lookup?vin=` → `{match: 'tranzit', vehicle, task}` for an in-transit car, `{match: 'parc'}` for a car already received, `{match: 'curtici', dispo}` for a VIN found only in `logistics_dispo_stock` (still shown in the Curtici stock), `{match: 'none'}` otherwise; other-company VIN is never returned.
-- [ ] New intake rule `Stoc Curtici` in `services/rules.py` (`RULES` registry): upserts `logistics_dispo_stock` and creates no vehicle and no task. `Transport in derulare` for the same VIN removes the mirror row. Rule handlers also store `tip_stoc`, `sales_advisor_name`, `sales_user_id`, `client_name` from the payload, through `_apply_confirmed_guard`.
+- [ ] New handler `handle_stoc_curtici` in `services/rules.py`: upserts `logistics_dispo_stock` and creates no vehicle and no task. An entry into the flow for the same VIN removes the mirror row. It is reached through the `Status Dispo` rule of Task 5c (role `stoc_curtici`), and stays registered under the literal code `Stoc Curtici` for tests and the simulator. Rule handlers also store `tip_stoc`, `sales_advisor_name`, `sales_user_id`, `client_name` from the payload, through `_apply_confirmed_guard`.
 - [ ] `POST /api/logistics/reception/unmatched` `{vin, cmr_document, note}` → creates a vehicle with `order_ref = 'VIN:<vin>'`, `association_status = 'În clarificare'`, an open Recepție task, history `reception_unmatched`, and notifies the members of the `Dispo` group (D6).
 - [ ] Failing test then implementation: a later `Transport in derulare` event carrying that VIN resolves the same row through `get_vehicle_by_order_ref_or_vin`, replaces the placeholder `order_ref`, sets `association_status = 'Asociat'`, creates no second vehicle and no second Recepție task. Confirmed fields stay protected by `_apply_confirmed_guard`.
 - [ ] A `curtici` match is received the same way as `none`, but pre-filled from the mirror row, and the Dispo notification says the position is still shown in the Curtici stock (R2).
@@ -157,19 +185,25 @@ Design consequence: all traffic between the two apps is initiated by jarvis-alph
 **Files:** Create `repositories/outbound_event_repository.py`, `routes/outbound.py`; Modify `services/moves.py`; Test `tests/logistics/test_outbound_events.py`.
 
 - [ ] `logistics_outbound_events (id, order_ref, vin, code, payload JSONB, created_at, delivered_at, company_id)`.
-- [ ] Reception confirm enqueues `Livrat dealer` (payload: vin, order_ref, arrived_at, `has_damage`) inside the reception transaction. Unmatched receptions enqueue only after association.
-- [ ] `GET /api/logistics/outbound/events?after=<id>` and `POST .../ack`, shared-secret auth identical to `_check_intake_auth` (fail closed).
+- [ ] Reception confirm enqueues code `Livrat dealer` (payload: vin, order_ref, arrived_at, `has_damage`, and `dispo_status` = the status configured for role `livrat_dealer`, null when none is configured) inside the reception transaction. Unmatched receptions enqueue only after association.
+- [ ] `GET /api/logistics/outbound/events?company_id=&after=<id>&limit=` → `{events, has_more}` and `POST /api/logistics/outbound/events/ack {company_id, up_to_id}` → `{acked}`; `company_id` required, shared-secret auth identical to `_check_intake_auth` (fail closed). At-least-once delivery; shapes exactly as in the contract file, section 3.4 and 3.5.
 - [ ] Green, commit `feat(logistics): outbound events for Dispo (Livrat dealer)`.
 
-### Task 5b (repo `sebastiansabo/jarvis-alpha`): Parc sync from the Dispo table
+### Task 5c: Dispo status catalog and trigger settings (D1)
 
-**Files:** Create `lib/jarvis-parc.ts`, `lib/disponent-optimised/parc-service.ts`, `app/api/disponent-optimised/parc-sync/route.ts`; Test `tests/parc-sync.mjs`. Model all three on `lib/jarvis-carpark.ts`, `carpark-service.ts` and `carpark-sync/route.ts` (origin check, tenant from `companyId(request)`, `REVISION_CONFLICT` handling).
+**Files:** Create `repositories/dispo_status_repository.py`, `routes/dispo_statuses.py`, `frontend/.../SetariStatusuriDispo.tsx`; Modify `services/rules.py`, `routes/intake.py`, `Setari.tsx`, `api/logistics.ts`, `SetariSincronizare.tsx`; Test `tests/logistics/test_dispo_statuses.py`, `test_intake_status_dispo.py`, `SetariStatusuriDispo.test.tsx`.
 
-- [ ] Push: for each Dispo row with a VIN, send one intake event to `POST {JARVIS_BASE_URL}/api/logistics/intake/events` with header `X-Intake-Secret`: `Livrare dealer` filled and status before `Livrat dealer` → code `Transport in derulare` with the date as ETA (D1); a later change of that date → code `ETA actualizat`; status `Intrare Curtici` with `Livrare dealer` empty → code `Stoc Curtici`. Payload: `vin, model, company_id, tip_stoc, sales_advisor_name, sales_user_id` (from jarvis-alpha's existing advisor-to-user mapping, D5), `client_name`, ETA when present. `event_ts` = the row's last-modified time, so the Parc stale-event guard works.
-- [ ] Pull: read `GET /api/logistics/outbound/events?after=<cursor>`; for `Livrat dealer` set the row's status to `Livrat dealer` and `Livrare dealer` to the actual `arrived_at` (the planned date becomes the real one), write the registry revision as every other edit does, then `ack`. Persist the cursor per tenant.
-- [ ] Never overwrite a row a user changed since the event was created (compare revision); skip and report it instead.
-- [ ] Trigger: a "Sincronizează Parc" action next to the existing CarPark sync, plus the scheduled job mechanism under `app/api/jobs` if it supports it. New env `LOGISTICS_INTAKE_SECRET` in `.env.example` and `compose.yaml`.
-- [ ] Tests green with the repo's own runner (see `package.json` scripts), commit `feat(dispo): Parc sync (transit and Curtici feed, Livrat dealer pull)`.
+- [ ] `PUT /api/logistics/intake/statuses` (shared-secret auth, body `{company_id, statuses: [str]}`): replaces the catalog for that company, keeps order, never deletes a status that is still mapped to a role (it is kept and flagged `missing_in_dispo`). Failing tests: auth 401/503 like the events route; idempotent; cross-company isolation.
+- [ ] Browser routes (`@login_required`, `logistics_required`, own company): `GET /api/logistics/dispo-statuses` → `{statuses, map, catalog_updated_at}`; `PUT /api/logistics/dispo-statuses/map` `{role, statuses: [str]}`. A status may hold one role only; history of who changed it.
+- [ ] New intake code `Status Dispo`: `handle_status_dispo` reads `payload.status`, resolves its role from `logistics_dispo_status_map` and delegates: `intrare_flux` → `handle_transport_in_derulare` (ETA from `payload.eta`); `stoc_curtici` → `handle_stoc_curtici`; no role → `{"result": "ignored"}` (still logged with the raw status, so Setări → Sincronizare shows which statuses arrive unmapped). A repeat with the same role and a changed `payload.eta` behaves as `ETA actualizat`. The stale-event guard and `_apply_confirmed_guard` apply unchanged.
+- [ ] Failing tests: the same event is ignored before the mapping exists and creates the vehicle + Recepție task after; changing the trigger status in settings changes which events enter, without a deploy; a car already received is never moved back to `În tranzit` by a late status event.
+- [ ] `GET /api/logistics/intake/mapping` additionally returns `status_map: {intrare_flux: [...], stoc_curtici: [...], livrat_dealer: [...]}` so jarvis-alpha can push only relevant rows.
+- [ ] Setări → new section "Statusuri Dispo": three pickers fed by the catalog, a note when the catalog has never been received (with a manual entry fallback), a warning for mapped statuses flagged `missing_in_dispo`. Defaults are **not** pre-selected: until an admin picks a trigger status, no car enters from `Status Dispo` events and the Sincronizare panel says so.
+- [ ] Green, commit `feat(logistics): Dispo status catalog, trigger settings, Status Dispo intake rule`.
+
+### Task 5d: write the jarvis-alpha contract into the repo
+
+- [ ] Save the provided `jarvis-alpha-parc-contract.md` as `docs/integrations/jarvis-alpha-parc-contract.md`. After Tasks 3, 5 and 5c, correct it wherever the built endpoints differ, and add one pytest module `tests/logistics/test_alpha_contract.py` that replays every request example in the contract against the real routes.
 
 ---
 
@@ -179,7 +213,8 @@ Design consequence: all traffic between the two apps is initiated by jarvis-alph
 
 **Files:** Create `services/readiness.py`; Test `tests/logistics/test_readiness.py`.
 
-- [ ] `evaluate(vehicle_id) -> {ready: bool, blockers: [{kind, label, owner, eta, since}]}`. Kinds: `reparatie`, `tehnic`, `cosmetica`, `numere`, `accesoriu`, `fara_solicitare`.
+- [ ] Create `logistics/flows.py` and `logistics/flow_steps.py` (section 4) with the `Intern` entry for Flux 01. Failing test: a vehicle whose destination has no entry evaluates to `ready: false` with blocker `flux_nedefinit`.
+- [ ] `evaluate(vehicle_id) -> {ready: bool, blockers: [{kind, label, owner, eta, since}]}`. Kinds: `reparatie`, `tehnic`, `cosmetica`, `numere`, `accesoriu`, `fara_solicitare`, `flux_nedefinit`; only the kinds the car's flow declares are evaluated, plus `reparatie` for every flow.
 - [ ] Table-driven failing tests, one per blocker kind and one all-green case. Pure read: no writes, no side effects.
 - [ ] `mark_ready(vehicle_id, actor, position_id)`: re-evaluates, raises `MoveError('not_ready')` with the blocker list if any; otherwise in one transaction sets `predare = 'Pregătit de predare'`, moves the car to the given delivery-area position (tenant-validated like `_require_valid_bay`), history `ready_for_handover`, notifies the sales person.
 - [ ] `sync_predare(vehicle_id)`: sets `Blocat` when a delivery request exists and blockers are open, `În așteptare` otherwise; never sets `Pregătit de predare` or `Predat`. Called after every write in Tasks 4, 7, 8.
@@ -191,7 +226,7 @@ Design consequence: all traffic between the two apps is initiated by jarvis-alph
 
 - [ ] `logistics_delivery_requests (id, vehicle_id, company_id, requested_by, sales_user_id, delivery_date, short_notice BOOLEAN, provisional BOOLEAN, status, warranty_start_date, plates_status, fiscal_cert_document_id, insurance_document_id, created_at, updated_at)`; `status` in `Solicitată`, `Reprogramată`, `Anulată`. One active request per vehicle.
 - [ ] `POST /api/logistics/vehicles/<id>/delivery-request`: a `delivery_date` earlier than today + 2 days (D4) is **accepted** and returns `warnings: ['delivery_notice_short']`; the request row stores `short_notice = TRUE`, the history row records it, and the notification to Dispo and Logistics is titled as short notice. Failing test first: a same-day request returns 201 with the warning. Requires `etapa_parc` past `În tranzit`; with an open repair the request is stored as `provisional = TRUE` and creates no preparation tasks until the repair closes.
-- [ ] On a firm request: set `sales_user_id` on the vehicle, create the preparation tasks with `flow_step` `tech_check` (Service), `cosmetic` (Logistică, `depends_on_step = 'tech_check'`), `plates` (Logistică), `accessories_check` (Logistică, only when accessories exist), each with `due_at` derived from the delivery date. Notify Dispo and Logistics.
+- [ ] On a firm request: set `sales_user_id` on the vehicle, create the preparation tasks from the car's `FLOWS` entry; for `Intern` these are `flow_step` `tech_check` (Service), `cosmetic` (Logistică, `depends_on_step = 'tech_check'`), `plates` (Logistică), `accessories_check` (Logistică, only when accessories exist), each with `due_at` derived from the delivery date. Notify Dispo and Logistics.
 - [ ] `PATCH .../delivery-request/date`: updates the date, recomputes `short_notice` (warning again if inside 2 days), appends history `delivery_date_changed {old, new, reason}`, notifies Dispo and Logistics, re-derives task due dates. **Test: all blockers and task statuses are identical before and after.**
 - [ ] Repair closing (Task 4) converts a provisional request to firm and creates the tasks.
 - [ ] Green, commit `feat(logistics): delivery request with 2-day notice warning, provisional mode, date changes`.
@@ -254,4 +289,4 @@ Design consequence: all traffic between the two apps is initiated by jarvis-alph
 
 ## Sequencing
 
-Phase A can ship alone and already replaces the reception part of the Centralizator. Task 5b is the only work in jarvis-alpha; it needs Tasks 3 and 5 deployed first, and until it ships the Parc "Tranzit" list is fed only by the existing simulate/import paths. Phase B depends on Task 1 and Task 4. Phase C tasks follow their backend task. Tasks 6 to 9 must merge in order. Flux 02 and 03 will reuse `flow_step`, the readiness service and the delivery request, so keep step names and blocker kinds in one constants module (`logistics/flow_steps.py`) rather than scattered strings.
+Phase A can ship alone and already replaces the reception part of the Centralizator. The jarvis-alpha side is built separately from the contract file; it needs Tasks 3, 5 and 5c deployed, and until it ships the Parc "Tranzit" list is fed only by the existing simulate/import paths. Phase B depends on Task 1 and Task 4. Phase C tasks follow their backend task. Tasks 6 to 9 must merge in order. Flux 02 and 03 will reuse `flow_step`, the readiness service and the delivery request, and each is added as one more entry in `logistics/flows.py` (section 4), not as new branching code.
