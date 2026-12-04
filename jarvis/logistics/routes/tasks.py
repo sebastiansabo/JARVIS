@@ -31,6 +31,7 @@ from logistics import logistics_bp
 from logistics.repositories.task_repository import BOARD_STATUSES, TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 from logistics.services.moves import MoveError, move_task
+from logistics.services.task_completion import complete_task
 from .vehicles import _company_filters, _user_company_id, logistics_required
 
 logger = logging.getLogger('jarvis.logistics')
@@ -201,7 +202,7 @@ def create_task_route():
     # result only when provided, so an omitted status keeps the schema default
     # ('De făcut') instead of being overwritten with NULL. 'Efectuat acum' sends
     # status='Finalizat' + measured_result; 'Programează' sends due_at only.
-    for optional in ('status', 'measured_result'):
+    for optional in ('status', 'measured_result', 'recurrence_days'):
         if body.get(optional) is not None:
             data[optional] = body[optional]
 
@@ -219,4 +220,30 @@ def create_task_route():
             'Task create failed (vehicle_id=%r, company_id=%r): %s',
             vehicle_id, caller_company_id, e, exc_info=True,
         )
+        return jsonify({'error': 'Internal error'}), 500
+
+
+@logistics_bp.route('/api/logistics/tasks/<int:task_id>/complete', methods=['POST'])
+@login_required
+@logistics_required
+def complete_task_route(task_id):
+    """Mark a task done (Fișă → Activități "Efectuat"). For a recurrent task
+    this also schedules the next occurrence. Body: optional `{measured_result}`.
+
+    Own-company WRITE guard (same None-vs-None rule as create_task_route): a
+    task from another tenant 403s; a missing task 404s.
+    """
+    task = _task_repo.get_task_by_id(task_id)
+    if task is None:
+        return jsonify({'error': f'task {task_id} not found'}), 404
+    caller_company_id = _user_company_id()
+    if caller_company_id is None or task.get('company_id') != caller_company_id:
+        return jsonify({'error': 'Forbidden'}), 403
+
+    body = request.get_json(silent=True) or {}
+    try:
+        result = complete_task(task_id, caller_company_id, measured_result=body.get('measured_result'))
+        return jsonify(result), 200
+    except Exception as e:
+        logger.error('Task complete failed (task_id=%r): %s', task_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500
