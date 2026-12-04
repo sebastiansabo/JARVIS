@@ -337,6 +337,58 @@ class LogisticsVehicleRepository(BaseRepository):
         '''
         return self.query_all(sql, tuple(params))
 
+    def list_for_stages(self, company_id=None, company_ids=_NO_SCOPE) -> List[Dict[str, Any]]:
+        """Raw per-car facts for the derived stage board (Phase 2).
+
+        One row per in-scope vehicle carrying the EXISTING state the board
+        derives its resting column from — `etapa_parc`, `predare`,
+        `association_status` — plus three computed facts:
+          - `has_open_cmr_repair` + `open_repair_claim_status`: whether a CMR
+            damage is still open for repair (the Daună column) and that
+            repair's claim status (its chip).
+          - `active_request_short_notice`: the newest active delivery request's
+            `short_notice` flag, or NULL when none is active. `short_notice` is
+            NOT NULL DEFAULT FALSE, so a live request never reads NULL here —
+            the service takes `has_active_request = (value is not None)`.
+          - `reception_task`: the still-open Recepție task (status + eta) for
+            the 'În tranzit' column's `Recepție deschisă / Lipsă` chip.
+
+        No new DB columns (board design constraint): everything is derived.
+        The stage service (services/stages.py) turns these facts into columns +
+        chips. Company-scoped exactly like list_vehicles (company_scope_clause;
+        fails closed — a falsy single company_id yields `1=0`, never an
+        unscoped read). The Romanian status literals are inlined in SQL, as the
+        rest of this repo's SQL already does ('Finalizat' in list_vehicles,
+        'Recepție' in task_repository); the Python-side enums stay the source
+        for logic.
+        """
+        scope_clause, scope_params = company_scope_clause(
+            'v.company_id', company_id, company_ids,
+        )
+        sql = f'''
+            SELECT
+                v.id, v.model AS vehicul, v.order_ref, v.vin, v.destinatie, v.company_id,
+                v.etapa_parc, v.predare, v.association_status,
+                EXISTS(SELECT 1 FROM logistics_vehicle_damages d
+                         WHERE d.vehicle_id = v.id AND d.source = 'Daună CMR'
+                           AND d.repair_status = 'Deschisă') AS has_open_cmr_repair,
+                (SELECT d.claim_status FROM logistics_vehicle_damages d
+                   WHERE d.vehicle_id = v.id AND d.source = 'Daună CMR'
+                     AND d.repair_status = 'Deschisă'
+                   ORDER BY d.id ASC LIMIT 1) AS open_repair_claim_status,
+                (SELECT dr.short_notice FROM logistics_delivery_requests dr
+                   WHERE dr.vehicle_id = v.id AND dr.status IN ('Solicitată', 'Reprogramată')
+                   ORDER BY dr.id DESC LIMIT 1) AS active_request_short_notice,
+                (SELECT json_build_object('status', t.status, 'eta', t.eta, 'due_at', t.due_at)
+                   FROM logistics_tasks t
+                   WHERE t.vehicle_id = v.id AND t.type = 'Recepție' AND t.status <> 'Finalizat'
+                   ORDER BY t.created_at ASC LIMIT 1) AS reception_task
+            FROM logistics_vehicles v
+            WHERE {scope_clause}
+            ORDER BY v.id ASC
+        '''
+        return self.query_all(sql, tuple(scope_params))
+
     def list_companies(self, company_ids=None) -> List[Dict[str, Any]]:
         """Companies for the Parc 'Toate Companiile' tenant switcher.
 
