@@ -7,6 +7,7 @@ import type {
   CareProgram,
   ChecklistDestinatie,
   ChecklistItem,
+  DispoRole,
   LogisticsPosition,
   MappingRuleMode,
 } from '@/api/logistics'
@@ -16,6 +17,7 @@ import type {
 export type SetariSubTab =
   | 'reguli'
   | 'sincronizare'
+  | 'statusuri'
   | 'locatii'
   | 'utilizatori'
   | 'checklisturi'
@@ -27,6 +29,7 @@ export const DEFAULT_SETARI_SUB_TAB: SetariSubTab = 'reguli'
 export const SETARI_SUB_TAB_CONFIG: { value: SetariSubTab; label: string }[] = [
   { value: 'reguli', label: 'Reguli Dispo' },
   { value: 'sincronizare', label: 'Sincronizare' },
+  { value: 'statusuri', label: 'Statusuri Dispo' },
   { value: 'locatii', label: 'Locații' },
   { value: 'utilizatori', label: 'Utilizatori' },
   { value: 'checklisturi', label: 'Checklisturi' },
@@ -161,6 +164,36 @@ export function isCareProgramFormValid(name: string): boolean {
  * so it doesn't visually compete with a still-pending row. */
 export function approvalStateBadgeVariant(state: CareProgram['approval_state']): 'outline' | 'secondary' {
   return state === 'Așteaptă aprobare' ? 'outline' : 'secondary'
+}
+
+// ── Statusuri Dispo (Task 5c, D1) ──────────────────────────────────────────
+
+/** The three roles a Dispo status can play, in display order, with the RO
+ * label + help text each picker shows. The `role` keys are the fixed
+ * vocabulary (mirrored in dispo_status_repository.DISPO_ROLES); status values
+ * themselves are data an admin maps. */
+export const DISPO_ROLE_META: { role: DispoRole; label: string; description: string }[] = [
+  {
+    role: 'intrare_flux',
+    label: 'Intrare în flux',
+    description: 'Statusul Dispo care aduce o mașină în fluxul de pregătire (creează recepția).',
+  },
+  {
+    role: 'stoc_curtici',
+    label: 'Stoc Curtici',
+    description: 'Statusul pentru mașinile încă în stocul Curtici — oglindite doar pentru căutarea după VIN la recepție.',
+  },
+  {
+    role: 'livrat_dealer',
+    label: 'Livrat dealer',
+    description: 'Statusul raportat înapoi în Dispo când mașina este confirmată livrată la dealer.',
+  },
+]
+
+/** Immutable toggle of a status in/out of a role's selected set, preserving
+ * insertion order. Used by the Statusuri Dispo pickers before saving. */
+export function toggleStatusSelection(selected: string[], status: string): string[] {
+  return selected.includes(status) ? selected.filter((s) => s !== status) : [...selected, status]
 }
 
 // ── Sincronizare ─────────────────────────────────────────────────────────

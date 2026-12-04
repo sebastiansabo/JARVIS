@@ -310,6 +310,17 @@ export const PARC_GROUPS = ['Dispo', 'Logistică', 'Vânzări', 'Service'] as co
 export type ParcGroup = typeof PARC_GROUPS[number]
 export interface GroupMember { id: number; user_id: number; name: string | null; email: string | null }
 
+// ── Configurable Dispo statuses (Task 5c, D1) — the status catalog
+// jarvis-alpha publishes + the status->role map an admin maintains. NO Dispo
+// status string is hardcoded; the three roles are the fixed vocabulary.
+export const DISPO_ROLES = ['intrare_flux', 'stoc_curtici', 'livrat_dealer'] as const
+export type DispoRole = typeof DISPO_ROLES[number]
+export interface DispoStatusConfig {
+  catalog: string[]
+  status_map: Record<DispoRole, string[]>
+  missing_in_dispo: string[]
+}
+
 // ── Setări → Checklisturi (one checklist per destinație) ────────────────
 // Mirrors jarvis/logistics/repositories/checklist_repository.py's row
 // shape (logistics_checklists) -- `destinatie` is the fixed 4-value enum
@@ -723,6 +734,14 @@ export const logisticsApi = {
     api.get<{ members: GroupMember[] }>(`/api/logistics/groups/${encodeURIComponent(group)}/members`),
   setGroupMembers: (group: ParcGroup, user_ids: number[]) =>
     api.put<{ members: GroupMember[] }>(`/api/logistics/groups/${encodeURIComponent(group)}/members`, { user_ids }),
+
+  // Configurable Dispo statuses (Task 5c, D1). See
+  // jarvis/logistics/routes/dispo_statuses.py -- company-scoped via
+  // current_user. The catalog itself is published by jarvis-alpha through the
+  // shared-secret PUT /intake/statuses (not reachable from the browser).
+  getDispoStatuses: () => api.get<DispoStatusConfig>('/api/logistics/dispo-statuses'),
+  setDispoStatusMap: (role: DispoRole, statuses: string[]) =>
+    api.put<DispoStatusConfig>('/api/logistics/dispo-statuses/map', { role, statuses }),
 
   // See jarvis/logistics/routes/checklists.py -- company-scoped. `PUT` is
   // an idempotent upsert (full items[] replace, keyed on destinatie).

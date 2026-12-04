@@ -18,6 +18,8 @@ import {
   isCareProgramFormValid,
   approvalStateBadgeVariant,
   formatLastSyncLabel,
+  DISPO_ROLE_META,
+  toggleStatusSelection,
 } from './Setari.helpers'
 import type { ChecklistDestinatie, ChecklistItem, LogisticsPosition } from '@/api/logistics'
 
@@ -219,5 +221,27 @@ describe('formatLastSyncLabel', () => {
 
   it('falls back to "Niciodată" for an unparseable timestamp rather than "Invalid Date"', () => {
     expect(formatLastSyncLabel([{ received_at: 'not-a-date' }])).toBe('Niciodată')
+  })
+})
+
+describe('Statusuri Dispo helpers', () => {
+  it('lists the three roles in the fixed order', () => {
+    expect(DISPO_ROLE_META.map((r) => r.role)).toEqual([
+      'intrare_flux', 'stoc_curtici', 'livrat_dealer',
+    ])
+  })
+
+  it('gives every role a non-empty RO label and description', () => {
+    for (const { label, description } of DISPO_ROLE_META) {
+      expect(label.length).toBeGreaterThan(0)
+      expect(description.length).toBeGreaterThan(0)
+    }
+  })
+
+  it('toggles a status in and out of the selection, preserving order', () => {
+    expect(toggleStatusSelection([], 'A')).toEqual(['A'])
+    expect(toggleStatusSelection(['A'], 'A')).toEqual([])
+    expect(toggleStatusSelection(['A'], 'B')).toEqual(['A', 'B'])
+    expect(toggleStatusSelection(['A', 'B'], 'A')).toEqual(['B'])
   })
 })

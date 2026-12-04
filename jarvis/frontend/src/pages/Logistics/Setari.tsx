@@ -10,6 +10,7 @@ import { extractErrorMessage } from './Parc.helpers'
 import { DEFAULT_SETARI_SUB_TAB, isSetariSubTab, SETARI_SUB_TAB_CONFIG, SUB_PARAM, type SetariSubTab } from './Setari.helpers'
 import { SetariReguli } from './SetariReguli'
 import { SetariSincronizare, SINCRONIZARE_EVENTS_QUERY_KEY } from './SetariSincronizare'
+import { SetariStatusuriDispo } from './SetariStatusuriDispo'
 import { SetariLocatii } from './SetariLocatii'
 import { SetariUtilizatori } from './SetariUtilizatori'
 import { SetariChecklisturi } from './SetariChecklisturi'
@@ -83,6 +84,9 @@ export function Setari() {
         </TabsContent>
         <TabsContent value="sincronizare">
           <SetariSincronizare />
+        </TabsContent>
+        <TabsContent value="statusuri">
+          <SetariStatusuriDispo />
         </TabsContent>
         <TabsContent value="locatii">
           <SetariLocatii />
