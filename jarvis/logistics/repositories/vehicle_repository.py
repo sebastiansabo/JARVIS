@@ -292,7 +292,17 @@ class LogisticsVehicleRepository(BaseRepository):
                    FROM logistics_vehicle_documents d
                    WHERE d.vehicle_id = v.id AND d.expires_on IS NOT NULL
                      AND d.expires_on <= CURRENT_DATE + {_EXPIRY_WARN_DAYS}
-                   ORDER BY d.expires_on ASC LIMIT 1) AS doc_alert_label
+                   ORDER BY d.expires_on ASC LIMIT 1) AS doc_alert_label,
+                -- how many of the car's destination-checklist items are still
+                -- unticked (warning-only stage gate). Template items are
+                -- strings OR {{label}} dicts; a ticked label that no longer
+                -- exists in the template simply doesn't match.
+                (SELECT COUNT(*)
+                   FROM logistics_checklists lc
+                   CROSS JOIN LATERAL jsonb_array_elements(lc.items) AS item
+                   WHERE lc.company_id = v.company_id AND lc.destinatie = v.destinatie
+                     AND NOT jsonb_exists(v.checklist_done, COALESCE(item->>'label', item#>>'{{}}'))
+                ) AS checklist_remaining
             FROM logistics_vehicles v
             LEFT JOIN logistics_locations l ON v.location_id = l.id
             LEFT JOIN logistics_positions p ON v.position_id = p.id

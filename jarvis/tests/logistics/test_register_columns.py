@@ -12,6 +12,7 @@ from datetime import date, timedelta  # noqa: E402
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository  # noqa: E402
 from logistics.repositories.task_repository import TaskRepository  # noqa: E402
 from logistics.repositories.document_repository import LogisticsDocumentRepository  # noqa: E402
+from logistics.repositories.checklist_repository import ChecklistRepository  # noqa: E402
 
 from .conftest import TEST_COMPANY_ID  # noqa: E402
 
@@ -52,3 +53,17 @@ def test_doc_alert_expiring_and_none(require_real_db, logistics_cleanup):
     assert _row_for('AW-REG-3')['doc_alert'] == 'none'
     assert _row_for('AW-REG-3')['doc_alert_label'] is None
     assert _row_for('AW-REG-3')['next_task'] is None
+
+
+def test_register_checklist_remaining(require_real_db, logistics_cleanup):
+    ChecklistRepository().upsert_for_destinatie(
+        TEST_COMPANY_ID, 'Intern', [{'label': 'A', 'done': False}, {'label': 'B', 'done': False}])
+    vrepo = LogisticsVehicleRepository()
+    v = vrepo.create_vehicle({'order_ref': 'AW-CLR-1', 'model': 'A4',
+                              'company_id': TEST_COMPANY_ID, 'destinatie': 'Intern'})
+    vrepo.set_checklist_item(v['id'], TEST_COMPANY_ID, 'A', True)
+    assert _row_for('AW-CLR-1')['checklist_remaining'] == 1
+
+    # no destinație (no template) → nothing outstanding
+    vrepo.create_vehicle({'order_ref': 'AW-CLR-2', 'model': 'A4', 'company_id': TEST_COMPANY_ID})
+    assert _row_for('AW-CLR-2')['checklist_remaining'] == 0
