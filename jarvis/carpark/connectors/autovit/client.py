@@ -11,6 +11,8 @@ Auth flow:
   → access_token (Bearer, 3600s TTL)
 """
 import logging
+import os
+import threading
 import time
 from typing import Dict, Any, Optional
 
@@ -30,6 +32,38 @@ TOKEN_TTL_BUFFER = 300  # refresh 5 min before expiry
 # on the higher-level taxonomy/mapping module.
 _CARS_CATEGORY_ID = 29
 
+# ── Shared (per-process) OAuth token cache + 403 circuit-breaker ──
+#
+# AutovitClient is built fresh for every request (no long-lived singleton),
+# so a per-instance token cache never helps across requests — every
+# publish/sweep re-hits Autovit's /oauth/token/. This module-level state
+# shares the token across client instances within a worker process, keyed by
+# the credentials pair so distinct dealer accounts don't collide.
+#
+# When Autovit's token endpoint returns 403 (WAF/rate-limit block), repeated
+# attempts only make it worse. _get_token trips a cooldown on 403 and
+# fast-fails (no network call) until it expires.
+_AUTH_STATE: Dict[Any, Dict[str, Any]] = {}
+_AUTH_LOCK = threading.Lock()
+
+AUTH_BLOCK_MSG = "Autovit a blocat temporar autentificarea (403) — reîncearcă mai târziu."
+
+
+def _auth_cooldown_seconds() -> int:
+    """Cooldown (seconds) applied after a 403 from the token endpoint.
+
+    Reads `AUTOVIT_AUTH_COOLDOWN_SECONDS`; defaults to 300 and never raises
+    (a malformed/missing env value silently falls back to the default so a
+    typo'd deploy config can't crash the publish/sweep path).
+    """
+    raw = os.environ.get('AUTOVIT_AUTH_COOLDOWN_SECONDS')
+    if raw is None:
+        return 300
+    try:
+        return int(raw)
+    except ValueError:
+        return 300
+
 
 class AutovitClient:
     """Low-level HTTP client for a single Autovit dealer account."""
@@ -46,36 +80,83 @@ class AutovitClient:
         self._token_expires: float = 0
 
     def _get_token(self) -> str:
-        """Fetch or return cached OAuth2 access token."""
-        if self._token and time.time() < self._token_expires:
+        """Fetch or return the shared (per-process) cached OAuth2 access token.
+
+        Shared across AutovitClient instances for the same (client_id,
+        username) pair via module-level `_AUTH_STATE`, since a fresh client
+        is built per request/sweep tick and a per-instance cache never helps.
+
+        A prior 403 from the token endpoint trips a cooldown (`blocked_until`)
+        — while it's active, this fast-fails with `AutovitAuthBlockedError`
+        WITHOUT making a network call, so a WAF/rate-limit block isn't hammered
+        further by every subsequent request.
+        """
+        key = (self.client_id, self.username)
+
+        with _AUTH_LOCK:
+            state = _AUTH_STATE.get(key)
+            now = time.time()
+
+            if state:
+                blocked_until = state.get('blocked_until', 0)
+                if blocked_until > now:
+                    raise AutovitAuthBlockedError(AUTH_BLOCK_MSG, retry_after=int(blocked_until - now))
+                if state.get('token') and now < state.get('expires', 0):
+                    self._token = state['token']
+                    self._token_expires = state['expires']
+                    return self._token
+
+            # Lock is held across the POST (not released/reacquired) to avoid
+            # a thundering-herd stampede of concurrent token fetches for the
+            # same credentials.
+            url = f'{self.base_url}/oauth/token/'
+            try:
+                resp = requests.post(
+                    url,
+                    auth=(self.client_id, self.client_secret),
+                    data={
+                        'username': self.username,
+                        'password': self.password,
+                        'grant_type': 'password',
+                    },
+                    headers={
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                    },
+                    timeout=self.timeout,
+                )
+                resp.raise_for_status()
+            except requests.HTTPError as exc:
+                response = getattr(exc, 'response', None)
+                if response is not None and response.status_code == 403:
+                    blocked_until = time.time() + _auth_cooldown_seconds()
+                    _AUTH_STATE[key] = {
+                        'token': None,
+                        'expires': 0,
+                        'blocked_until': blocked_until,
+                    }
+                    logger.warning('Autovit token endpoint returned 403 for %s — '
+                                    'cooling down for %ds', self.username,
+                                    _auth_cooldown_seconds())
+                    raise AutovitAuthBlockedError(
+                        AUTH_BLOCK_MSG, retry_after=int(blocked_until - time.time())
+                    ) from exc
+                raise
+
+            data = resp.json()
+
+            if 'error' in data:
+                raise AutovitAuthError(data.get('error_description', data['error']))
+
+            token = data['access_token']
+            expires_in = data.get('expires_in', 3600)
+            expires = time.time() + expires_in - TOKEN_TTL_BUFFER
+            _AUTH_STATE[key] = {'token': token, 'expires': expires, 'blocked_until': 0}
+
+            self._token = token
+            self._token_expires = expires
+            logger.info('Autovit token acquired for %s (expires in %ds)', self.username, expires_in)
             return self._token
-
-        url = f'{self.base_url}/oauth/token/'
-        resp = requests.post(
-            url,
-            auth=(self.client_id, self.client_secret),
-            data={
-                'username': self.username,
-                'password': self.password,
-                'grant_type': 'password',
-            },
-            headers={
-                'Accept': 'application/json',
-                'Content-Type': 'application/x-www-form-urlencoded',
-            },
-            timeout=self.timeout,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-
-        if 'error' in data:
-            raise AutovitAuthError(data.get('error_description', data['error']))
-
-        self._token = data['access_token']
-        expires_in = data.get('expires_in', 3600)
-        self._token_expires = time.time() + expires_in - TOKEN_TTL_BUFFER
-        logger.info('Autovit token acquired for %s (expires in %ds)', self.username, expires_in)
-        return self._token
 
     def _request(self, method: str, path: str, **kwargs) -> requests.Response:
         """Authenticated request with auto token refresh."""
@@ -96,8 +177,15 @@ class AutovitClient:
         req_timeout = kwargs.pop('timeout', self.timeout)
         resp = requests.request(method, url, headers=headers, timeout=req_timeout, **kwargs)
 
-        # Token expired mid-flight — retry once
+        # Token expired mid-flight — retry once (401-ONLY; 403 is never
+        # retried in-client, see the circuit-breaker in _get_token).
+        # Invalidate the SHARED cache entry too, otherwise the stale token
+        # would just be handed back out to every other client instance.
+        # Scope the lock to ONLY the pop — _AUTH_LOCK is not reentrant, so it
+        # must be released before calling _get_token (which re-acquires it).
         if resp.status_code == 401:
+            with _AUTH_LOCK:
+                _AUTH_STATE.pop((self.client_id, self.username), None)
             self._token = None
             token = self._get_token()
             headers['Authorization'] = f'Bearer {token}'
@@ -299,3 +387,15 @@ class AutovitConnector(BaseConnector):
 class AutovitAuthError(Exception):
     """Raised when OAuth2 token acquisition fails."""
     pass
+
+
+class AutovitAuthBlockedError(AutovitAuthError):
+    """Raised when the token endpoint's 403 circuit-breaker is tripped.
+
+    `retry_after` is the remaining cooldown in seconds — callers (e.g. the
+    publish/sweep scheduler) can surface it without probing the network again.
+    """
+
+    def __init__(self, message: str = AUTH_BLOCK_MSG, retry_after: int = 0):
+        super().__init__(message)
+        self.retry_after = retry_after
