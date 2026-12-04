@@ -459,3 +459,21 @@ def test_validate_engine_capacity_absent_is_ok():
     # engine_capacity is optional — absent must not trip the >=9000 guard.
     missing = tx.validate_for_publish(_publishable_advert())
     assert not any("engine_capacity" in m for m in missing)
+
+
+def test_validate_blocks_title_over_70():
+    # Autovit rejects titles >= 70 characters. The real car-49 case has an 84-char title.
+    # Fail fast here (before the slow Autovit round-trip) and name the field.
+    adv = _publishable_advert()
+    adv["title"] = "A" * 84
+    missing = tx.validate_for_publish(adv)
+    assert any("Titlu prea lung" in m and "84/70" in m for m in missing), missing
+
+
+def test_validate_title_boundary_70_ok_71_blocked():
+    # Exactly 70 chars is OK; 71 chars should be blocked.
+    adv = _publishable_advert()
+    adv["title"] = "A" * 70
+    assert not any("Titlu prea lung" in m for m in tx.validate_for_publish(adv))
+    adv["title"] = "A" * 71
+    assert any("Titlu prea lung" in m for m in tx.validate_for_publish(adv))

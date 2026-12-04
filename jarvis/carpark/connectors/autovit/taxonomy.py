@@ -552,4 +552,12 @@ def validate_for_publish(advert: Dict[str, Any]) -> List[str]:
             "params.engine_capacity (valoare invalidă ≥9000 — "
             "verifică «Capacitate cilindrică»)"
         )
+    # Autovit rejects titles >= 70 characters. Block it HERE — before the slow
+    # Autovit round-trip that surfaces as an opaque 504 — and name the field
+    # so the user can fix Titlu.
+    title = advert.get("title")
+    if title and len(title) > 70:
+        missing.append(
+            f"title (Titlu prea lung ({len(title)}/70 caractere) — scurtează-l înainte de publicare.)"
+        )
     return missing
