@@ -21,6 +21,7 @@ from flask import Flask
 from carpark.connectors.autovit import routes as r
 from carpark.connectors.autovit import service as svc
 from carpark.connectors.autovit import autovit_bp
+from carpark.connectors.autovit.client import AutovitAuthBlockedError, AUTH_BLOCK_MSG
 import carpark.routes.vehicles as vehicles_mod
 
 VEHICLE = {"id": 7, "vin": "TMBJK7NS0K8000001", "brand": "Skoda", "model": "Kodiaq",
@@ -118,6 +119,33 @@ def test_republish_surfaces_photos_error_from_caller():
     assert any(w.startswith('photos:') for w in result['warnings'])
     bc.return_value.create_image_collection.assert_not_called()
     assert 'photos: photo lookup failed: db blip' in upsert.call_args.kwargs['last_error']
+
+
+def test_republish_propagates_auth_blocked_error():
+    """When the client's own 403 circuit-breaker trips mid-publish,
+    `AutovitAuthBlockedError` bubbles into the `except Exception` block (Task
+    3) and the failure dict surfaces it structurally — `auth_blocked=True` +
+    `retry_after` — not just as an opaque error string, so callers (Task 4)
+    can special-case it (no retry storm) instead of string-matching."""
+    tmap = _resolving_map()
+    now = datetime(2026, 10, 20, 12, 0, 0, tzinfo=timezone.utc)
+
+    with patch.object(r, "_build_client") as bc, \
+         patch.object(r, "_fill_location_contact"), \
+         patch.object(r._listing_repo, "get", return_value=None), \
+         patch.object(r._listing_repo, "set_error") as set_error, \
+         patch.object(r.reconcile_service, "find_active_advert_by_vin",
+                      return_value=(None, None)):
+        bc.return_value.create_advert.side_effect = AutovitAuthBlockedError(
+            AUTH_BLOCK_MSG, retry_after=120)
+
+        result = svc.republish_vehicle(ACCOUNT, VEHICLE, [], tmap, dry_run=False, now=now)
+
+    assert result['success'] is False
+    assert result['auth_blocked'] is True
+    assert result['retry_after'] == 120
+    assert result['error'] == AUTH_BLOCK_MSG
+    set_error.assert_called_once_with(7, 1, AUTH_BLOCK_MSG)
 
 
 # ─────────────────────────────────────────────────────────────────────────

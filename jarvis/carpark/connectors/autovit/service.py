@@ -33,7 +33,7 @@ import requests
 from . import routes as r
 from . import taxonomy
 from . import taxonomy_map as taxonomy_map_module
-from .client import AutovitClient
+from .client import AutovitClient, AutovitAuthBlockedError
 from carpark.services import reconcile_service
 from carpark.services.photo_urls import public_photo_urls
 
@@ -252,12 +252,15 @@ def republish_vehicle(account: dict, vehicle: dict, photos, taxonomy_map: dict,
         body = getattr(getattr(e, 'response', None), 'text', '') or ''
         logger.exception('Autovit publish failed for vehicle %s | autovit_body=%s',
                          vehicle_id, body[:800])
-        # A body means Autovit actually responded with a structured rejection —
-        # parse it into something a non-engineer can act on. No body (e.g. a
-        # network/timeout/mock error) falls back to the plain str(e).
-        msg = r._autovit_error_message(body) if body else str(e)
+        # Status-aware mapping (auth-block / 403 / 5xx / JSON rejection body) —
+        # see _autovit_error_message's docstring for the precedence order.
+        msg = r._autovit_error_message(e)
         r._listing_repo.set_error(vehicle_id, account_id, msg)
-        return {'success': False, 'error': msg}
+        # `auth_blocked`/`retry_after` let callers (the sweep/route) special-case
+        # the client's own 403 circuit-breaker instead of string-matching `msg`.
+        return {'success': False, 'error': msg,
+                'auth_blocked': isinstance(e, AutovitAuthBlockedError),
+                'retry_after': getattr(e, 'retry_after', None)}
 
 
 def refresh_autovit_listing_status(connector: dict, listing: dict,

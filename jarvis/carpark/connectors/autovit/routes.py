@@ -17,7 +17,8 @@ from . import taxonomy
 from . import taxonomy_map
 from . import taxonomy_sync
 from .taxonomy_repository import AutovitTaxonomyRepository
-from .client import AutovitClient, AutovitAuthError, PRODUCTION_URL, SANDBOX_URL
+from .client import (AutovitClient, AutovitAuthError, AutovitAuthBlockedError,
+                     AUTH_BLOCK_MSG, PRODUCTION_URL, SANDBOX_URL)
 from .freshness import compute_autovit_freshness
 from .service import republish_vehicle, refresh_autovit_listing_status
 from ..cadence import ensure_auto_schedule
@@ -723,20 +724,49 @@ def _fill_location_contact(client, advert):
                              'phones': c.get('phones') or c.get('phone_numbers') or []}
 
 
-def _autovit_error_message(body: str) -> str:
-    """Parse Autovit's rejection body (`{"error":{"type","message","details":
-    {"params.model":"Valoare incorecta", ...}}}`, confirmed live) into an
-    actionable RO message naming the offending field(s) + Autovit's own
-    complaint — `str(e)` alone is just "400 Bad Request for url ...", which
-    names neither.
+def _autovit_error_message(exc) -> str:
+    """Map a failed-publish exception to an actionable RO message.
+
+    Status-aware, in this order:
+    1. `AutovitAuthBlockedError` (the client's own token-403 circuit-breaker)
+       -> its own message (`AUTH_BLOCK_MSG`) — never touches `.response`.
+    2. A raw HTTP 403 (no circuit-breaker, e.g. a one-off block the client
+       didn't classify) -> the same `AUTH_BLOCK_MSG`, since a bare 403 body
+       is usually a CDN/WAF page, not JSON worth parsing.
+    3. A raw HTTP 5xx -> a status-specific "temporarily unavailable" note —
+       Autovit's own infra failing, not a rejection of the payload.
+    4. Otherwise, parse the response body as Autovit's rejection JSON
+       (`{"error":{"type","message","details":{"params.model":"Valoare
+       incorecta", ...}}}`, confirmed live) into a message naming the
+       offending field(s) + Autovit's own complaint — `str(e)` alone is just
+       "400 Bad Request for url ...", which names neither.
+    5. Non-JSON/empty body -> a generic rejection note.
+
+    `exc` is normally the caught publish exception (an
+    `AutovitAuthBlockedError`, or a `requests.HTTPError`/similar carrying a
+    `.response`). A raw body string is also accepted directly and treated as
+    step 4's JSON body — back-compat for callers/tests that pre-date the
+    exception-based signature.
 
     Never raises: an empty/unparseable/shapeless body degrades to a generic
     note rather than blowing up the already-failed publish's error path.
     """
+    if isinstance(exc, AutovitAuthBlockedError):
+        return str(exc)
+    if isinstance(exc, str):
+        body, status = exc, None
+    else:
+        resp = getattr(exc, 'response', None)
+        status = getattr(resp, 'status_code', None)
+        body = getattr(resp, 'text', '') or ''
+    if status == 403:
+        return AUTH_BLOCK_MSG
+    if status is not None and 500 <= status < 600:
+        return f'Autovit indisponibil temporar (eroare {status}) — reîncearcă mai târziu.'
     try:
         data = json.loads(body) if body else {}
     except (json.JSONDecodeError, TypeError):
-        return 'Autovit a respins cererea (răspuns neinterpretabil).'
+        return 'Autovit a respins cererea.'
     err = (data or {}).get('error') or {}
     details = err.get('details') or {}
     if isinstance(details, dict) and details:

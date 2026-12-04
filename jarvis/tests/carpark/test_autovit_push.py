@@ -627,6 +627,11 @@ def test_publish_creates_as_unpaid_draft_without_forcing_status(client):
 
 
 def test_publish_error_sets_listing_error_and_returns_502(client):
+    """A non-HTTP exception (no `.response`, e.g. a network/mock error) has no
+    body for `_autovit_error_message` to parse, so it now degrades to the same
+    generic RO note as any other unparseable/empty body (Task 3's status-aware
+    mapper is always consulted, replacing the old raw-`str(e)` leak — see
+    `_autovit_error_message`'s docstring, point 5)."""
     with patch.object(r._repo, "get", return_value=ACCOUNT), \
          patch.object(r._vehicle_repo, "get_by_id", return_value=VEHICLE), \
          patch.object(r, "_build_client") as bc, \
@@ -638,8 +643,8 @@ def test_publish_error_sets_listing_error_and_returns_502(client):
         assert resp.status_code == 502
         data = resp.get_json()
         assert data["success"] is False
-        assert "autovit rejected" in data["error"]
-        set_error.assert_called_once_with(7, 1, "autovit rejected")
+        assert data["error"] == "Autovit a respins cererea."
+        set_error.assert_called_once_with(7, 1, "Autovit a respins cererea.")
 
 
 def test_unpublish_success(client):
