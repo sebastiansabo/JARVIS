@@ -19,11 +19,17 @@ from logistics.repositories.damage_repository import DamageRepository
 from logistics.repositories.delivery_request_repository import (
     STATUS_REQUESTED, STATUS_RESCHEDULED, DeliveryRequestRepository,
 )
+from logistics.repositories.accessory_repository import STATUS_NOT_READY, AccessoryRepository
+from logistics.repositories.document_repository import LogisticsDocumentRepository
 from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.task_repository import TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 from logistics.services import notifications, readiness
 from logistics.services.moves import MoveError
+
+_DOC_FISCAL = 'certificat_fiscal'
+_DOC_INSURANCE = 'asigurare'
+_doc_repo = LogisticsDocumentRepository()
 
 logger = logging.getLogger('jarvis.logistics')
 
@@ -169,3 +175,113 @@ def convert_provisional_to_firm(vehicle_id: int) -> Optional[Dict[str, Any]]:
     )
     readiness.sync_predare(vehicle_id)
     return _request_repo.get_by_id(request['id'])
+
+
+def set_warranty(vehicle_id: int, warranty_start_date, actor: str) -> Dict[str, Any]:
+    """Set the warranty start date on the active request (R12, Dispo-only —
+    the route enforces the group). The plates date IS this date; there is no
+    separate plates date field."""
+    request = _request_repo.get_active(vehicle_id)
+    if request is None:
+        raise MoveError('no_active_delivery_request')
+    _request_repo.update(request['id'], {'warranty_start_date': warranty_start_date})
+    _history_repo.record_history(
+        vehicle_id, 'warranty_set', {'warranty_start_date': str(request.get('warranty_start_date'))},
+        {'warranty_start_date': str(warranty_start_date)},
+        actor=actor, company_id=request.get('company_id'),
+    )
+    readiness.sync_predare(vehicle_id)
+    return _request_repo.get_by_id(request['id'])
+
+
+def link_documents(vehicle_id: int, fiscal_cert_document_id: Optional[int],
+                   insurance_document_id: Optional[int], actor: str) -> Dict[str, Any]:
+    """Link the fiscal certificate / insurance documents (uploaded as vehicle
+    documents of type certificat_fiscal / asigurare) onto the active request
+    (R12). Each id must be a document of the right type on THIS vehicle+company
+    (else MoveError('invalid_document'))."""
+    request = _request_repo.get_active(vehicle_id)
+    if request is None:
+        raise MoveError('no_active_delivery_request')
+    company_id = request.get('company_id')
+
+    patch: Dict[str, Any] = {}
+    for doc_id, expected_type, field in (
+        (fiscal_cert_document_id, _DOC_FISCAL, 'fiscal_cert_document_id'),
+        (insurance_document_id, _DOC_INSURANCE, 'insurance_document_id'),
+    ):
+        if doc_id is None:
+            continue
+        doc = _doc_repo.get_by_id(doc_id)
+        if (doc is None or doc.get('document_type') != expected_type
+                or doc.get('vehicle_id') != vehicle_id or doc.get('company_id') != company_id):
+            raise MoveError('invalid_document')
+        patch[field] = doc_id
+
+    if patch:
+        _request_repo.update(request['id'], patch)
+        _history_repo.record_history(
+            vehicle_id, 'delivery_documents_linked', None, patch,
+            actor=actor, company_id=company_id,
+        )
+        readiness.sync_predare(vehicle_id)
+    return _request_repo.get_by_id(request['id'])
+
+
+def add_accessories(vehicle_id: int, names: List[str], actor: str) -> List[Dict[str, Any]]:
+    """Sales adds ordered accessories (R15). Dispo/Logistics/Service are
+    notified. When the active request is firm and has no accessories_check
+    task yet, one is created."""
+    vehicle = _vehicle_repo.get_vehicle_by_id(vehicle_id)
+    if vehicle is None:
+        raise ValueError(f'vehicle {vehicle_id} not found')
+    company_id = vehicle.get('company_id')
+    request = _request_repo.get_active(vehicle_id)
+
+    created = []
+    for name in names:
+        if not name:
+            continue
+        created.append(_accessory_repo.create({
+            'vehicle_id': vehicle_id, 'company_id': company_id,
+            'request_id': request['id'] if request else None,
+            'name': name, 'status': 'Comandat',
+        }))
+
+    if created and request and not request.get('provisional'):
+        if _task_repo.get_by_flow_step(vehicle_id, FLOW_ACCESSORIES_CHECK) is None:
+            _task_repo.create_task({
+                'vehicle_id': vehicle_id, 'company_id': company_id,
+                'action': _ACCESSORIES_STEP[2], 'type': 'Programare',
+                'flow_step': FLOW_ACCESSORIES_CHECK, 'assignee': _ACCESSORIES_STEP[1],
+                'due_at': request.get('delivery_date'),
+            })
+
+    if created:
+        for group in ('Dispo', 'Logistică', 'Service'):
+            notifications.notify_group(company_id, group, title='Listă accesorii comandate',
+                                       message=f'{len(created)} accesorii de pregătit pentru livrare.')
+        readiness.sync_predare(vehicle_id)
+    return created
+
+
+def set_accessory_status(accessory_id: int, status: str, eta, checked_by: Optional[int],
+                         actor: str) -> Dict[str, Any]:
+    """Logistics marks an accessory Comandat / Accesoriu nepregătit / În mașină.
+    'Accesoriu nepregătit' notifies the sales advisor with the ETA (R15)."""
+    accessory = _accessory_repo.get_by_id(accessory_id)
+    if accessory is None:
+        raise ValueError(f'accessory {accessory_id} not found')
+    vehicle_id = accessory['vehicle_id']
+    updated = _accessory_repo.set_status(accessory_id, status, checked_by=checked_by, eta=eta)
+
+    if status == STATUS_NOT_READY:
+        vehicle = _vehicle_repo.get_vehicle_by_id(vehicle_id) or {}
+        if vehicle.get('sales_user_id'):
+            notifications.notify_user(
+                vehicle['sales_user_id'], 'Accesoriu nepregătit',
+                message=f'Accesoriul „{accessory.get("name")}" nu este pregătit'
+                        + (f' (ETA {eta}).' if eta else '.'),
+            )
+    readiness.sync_predare(vehicle_id)
+    return updated

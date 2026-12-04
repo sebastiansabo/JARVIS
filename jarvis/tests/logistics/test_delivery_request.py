@@ -105,6 +105,9 @@ def test_request_requires_received_car(app, monkeypatch, logistics_cleanup):
 
 def test_firm_request_creates_prep_tasks_and_sets_sales(app, monkeypatch, logistics_cleanup):
     v = _received_vehicle('AW-DR-04')
+    # sales_user_id must be an own-company user (IDOR guard) — stub the set.
+    import logistics.routes.delivery as delivery_routes
+    monkeypatch.setattr(delivery_routes._user_repo, 'list_by_company', lambda company_id: [{'id': 77}])
     client = _client(app, monkeypatch)
     r = client.post(f'/api/logistics/vehicles/{v["id"]}/delivery-request',
                     json={'delivery_date': (date.today() + timedelta(days=5)).isoformat(),

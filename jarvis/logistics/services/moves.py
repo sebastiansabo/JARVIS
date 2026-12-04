@@ -56,8 +56,12 @@ one `care_measured` row IS this move's history entry.
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
-from logistics.flow_steps import FLOW_DAMAGE_REPAIR
+from logistics.flow_steps import (
+    FLOW_ACCESSORIES_CHECK, FLOW_DAMAGE_REPAIR, FLOW_PLATES, FLOW_TECH_CHECK,
+)
+from logistics.repositories.accessory_repository import AccessoryRepository
 from logistics.repositories.damage_repository import DamageRepository
+from logistics.repositories.delivery_request_repository import DeliveryRequestRepository
 from logistics.repositories.group_repository import GroupRepository
 from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.location_repository import LocationRepository, PositionRepository
@@ -66,6 +70,7 @@ from logistics.repositories.task_repository import TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 
 _BLOCAT = 'Blocat'
+_IN_LUCRU = 'În lucru'
 _FINALIZAT = 'Finalizat'
 _RECEPTIE = 'Recepție'
 _INGRIJIRE = 'Îngrijire'
@@ -198,10 +203,40 @@ def _build_patch(task: Dict[str, Any], to_status: str, ctx: Dict[str, Any]) -> D
     """
     patch: Dict[str, Any] = {'status': to_status}
 
+    # Dependency gate (Task 8): a step that depends on another (cosmetic ->
+    # tech_check) cannot start or finish until its prerequisite is Finalizat.
+    # Applies to forward moves only (progressing to work/done), never to
+    # Blocat/De făcut. Raised BEFORE any write.
+    if to_status in (_IN_LUCRU, _FINALIZAT) and task.get('depends_on_step'):
+        dep = TaskRepository().get_by_flow_step(task['vehicle_id'], task['depends_on_step'])
+        if dep is not None and dep.get('status') != _FINALIZAT:
+            raise MoveError('step_dependency_open')
+
     if to_status == _BLOCAT:
         block = _require_block_fields(ctx)
         patch['block_reason'] = block['responsible']
         patch['block_next_action'] = block['next_action']
+        # A tech-check failure (R13) carries an ETA for the fix.
+        if ctx.get('eta') is not None:
+            patch['eta'] = ctx['eta']
+        return patch
+
+    if to_status == _FINALIZAT and task.get('flow_step') == FLOW_PLATES:
+        # Plates can't be marked ready without BOTH documents and a warranty
+        # date (R12); the plates date IS the warranty date (no separate field).
+        request = DeliveryRequestRepository().get_active(task['vehicle_id'])
+        if request is None or not (
+            request.get('warranty_start_date')
+            and request.get('fiscal_cert_document_id')
+            and request.get('insurance_document_id')
+        ):
+            raise MoveError('plates_blocked')
+        return patch
+
+    if to_status == _FINALIZAT and task.get('flow_step') == FLOW_ACCESSORIES_CHECK:
+        # Every ordered accessory must be in the car (R15).
+        if AccessoryRepository().count_not_in_car(task['vehicle_id']) > 0:
+            raise MoveError('accessories_incomplete')
         return patch
 
     if to_status == _FINALIZAT and task.get('flow_step') == FLOW_DAMAGE_REPAIR:
@@ -508,4 +543,25 @@ def move_task(task_id: int, to_status: str, ctx: Optional[Dict[str, Any]] = None
         company_id=task.get('company_id'),
     )
 
+    _post_generic_move(task, to_status)
     return updated
+
+
+def _post_generic_move(task: Dict[str, Any], to_status: str) -> None:
+    """Post-commit side effects for a plain move (tech_check/cosmetic/plates/
+    accessories_check progress, a Blocat, …): keep `predare` in step with the
+    blockers (Tasks 4/7/8), and tell the sales advisor when the technical
+    check fails (R13). Lazy imports break the readiness/delivery -> moves
+    cycle."""
+    from logistics.services import notifications, readiness
+
+    vehicle_id = task['vehicle_id']
+    if to_status == _BLOCAT and task.get('flow_step') == FLOW_TECH_CHECK:
+        vehicle = LogisticsVehicleRepository().get_vehicle_by_id(vehicle_id) or {}
+        if vehicle.get('sales_user_id'):
+            notifications.notify_user(
+                vehicle['sales_user_id'], 'Verificare tehnică eșuată',
+                message=f'Verificarea tehnică a mașinii {vehicle.get("order_ref") or vehicle.get("vin") or ""} '
+                        f'nu a trecut — livrarea poate întârzia.',
+            )
+    readiness.sync_predare(vehicle_id)
