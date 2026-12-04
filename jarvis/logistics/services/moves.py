@@ -55,6 +55,7 @@ one `care_measured` row IS this move's history entry.
 """
 from typing import Any, Dict, Optional
 
+from logistics.repositories.damage_repository import DamageRepository
 from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.location_repository import LocationRepository, PositionRepository
 from logistics.repositories.task_repository import TaskRepository
@@ -201,6 +202,15 @@ def _build_patch(task: Dict[str, Any], to_status: str, ctx: Dict[str, Any]) -> D
         # _confirm_reception() instead of the plain task-only write path.
         reception = _require_reception_fields(ctx)
         _require_valid_bay(task, reception)
+        # Flux 01 (R4/R5/R6): a signed CMR, a complete inspection checklist,
+        # and — when received 'Cu daună' — adequately-photographed CMR
+        # damage are ALL required before any write. Imported lazily to keep
+        # reception.py -> moves.py (MoveError) from cycling at import time.
+        from logistics.services import reception as reception_checks
+        raw_reception = ctx.get('reception') or {}
+        reception['cmr_document_id'] = reception_checks.validate_cmr(raw_reception, task)
+        reception['checklist'] = reception_checks.validate_checklist(raw_reception)
+        reception['has_damage'] = reception_checks.validate_damage(raw_reception, task)
         patch['reception'] = reception
         return patch
 
@@ -260,6 +270,12 @@ def _confirm_reception(task: Dict[str, Any], to_status: str, task_patch: Dict[st
     vehicle_patch: Dict[str, Any] = {field: reception[field] for field in _RECEPTION_VEHICLE_FIELDS}
     vehicle_patch['confirmed_fields'] = confirmed_fields
     vehicle_patch['etapa_parc'] = _ETAPA_IN_PREGATIRE
+    # Flux 01: persist the signed CMR and the completed inspection checklist
+    # (both validated in _build_patch, before this transaction opened).
+    vehicle_patch['received_cmr_document_id'] = reception['cmr_document_id']
+    vehicle_patch['reception_checklist'] = reception['checklist']
+
+    has_damage = bool(reception.get('has_damage'))
 
     moved_old = {'status': old_status, 'task_id': task_id}
     moved_new = {'status': to_status, 'task_id': task_id}
@@ -273,6 +289,7 @@ def _confirm_reception(task: Dict[str, Any], to_status: str, task_patch: Dict[st
         'keys': reception['keys'],
         'condition': reception['condition'],
         'etapa_parc': _ETAPA_IN_PREGATIRE,
+        'has_damage': has_damage,
     }
 
     def _work(cursor):
@@ -282,6 +299,12 @@ def _confirm_reception(task: Dict[str, Any], to_status: str, task_patch: Dict[st
             actor=actor, company_id=company_id, cursor=cursor,
         )
         vehicle_repo.update_vehicle(vehicle_id, vehicle_patch, cursor=cursor)
+        # R6: a car received with CMR damage is still confirmed received, and
+        # each CMR damage is opened for repair + queued for the importer claim,
+        # inside this same transaction (so a mid-write failure rolls back the
+        # whole reception, damage states included).
+        if has_damage:
+            DamageRepository().open_cmr_damages_for_reception(vehicle_id, cursor)
         history_repo.record_history(
             vehicle_id, _HISTORY_RECEPTION_CONFIRMED, reception_old, reception_new,
             actor=actor, company_id=company_id, cursor=cursor,

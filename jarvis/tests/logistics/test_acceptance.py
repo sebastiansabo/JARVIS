@@ -191,6 +191,13 @@ def test_intake_register_move_acceptance(client, allow_unauth, require_real_db, 
     assert _register_row(order_ref)['predare'] == _DEFAULT_PREDARE
 
     # ── Step 3: confirm reception -> Finalizat + confirmed bay on the vehicle ──
+    # Flux 01 (R4/R5): reception now requires a signed CMR + a complete
+    # inspection checklist.
+    from logistics.repositories.document_repository import LogisticsDocumentRepository
+    cmr_doc = LogisticsDocumentRepository().create({
+        'vehicle_id': vehicle_id, 'company_id': TEST_COMPANY_ID,
+        'document_type': 'cmr', 'title': 'CMR', 'file_url': 'cmr.pdf',
+    })
     reception_ctx = {
         'reception': {
             'vin': 'WVWZZZ1KZAW000777',
@@ -198,6 +205,8 @@ def test_intake_register_move_acceptance(client, allow_unauth, require_real_db, 
             'position_id': bay['id'],
             'keys': 2,
             'condition': 'Bună',
+            'cmr_document_id': cmr_doc['id'],
+            'checklist': [{'item': 'Verificare exterior', 'done': True}],
         },
     }
     moved = move_task(reception_task_id, 'Finalizat', reception_ctx)

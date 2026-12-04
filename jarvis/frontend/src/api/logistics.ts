@@ -108,6 +108,13 @@ export interface GetBoardFilters {
 // (measured-result gate -- Task 10, `value` a real number + non-empty
 // `unit`, else `MoveError('measured_result_required')`). Omit whichever one
 // doesn't apply to the transition being made.
+/** One inspection-checklist line in a reception payload (Flux 01, R4) —
+ * populated from the destinatie template, `done` ticked by the receiver. */
+export interface ReceptionChecklistItem {
+  item: string
+  done: boolean
+}
+
 export interface MoveTaskContext {
   block?: { responsible: string; next_action: string }
   reception?: {
@@ -116,6 +123,15 @@ export interface MoveTaskContext {
     position_id: number
     keys: number
     condition: string
+    // Flux 01 (Task 2, backend-enforced): a signed CMR document id
+    // (reception_requires_cmr), the completed inspection checklist
+    // (reception_checklist_incomplete), and the damage toggle — when set (or
+    // condition === 'Cu daună') the backend requires a photographed CMR
+    // damage (reception_damage_incomplete). The yard reception UI that
+    // collects these lands in Task 10.
+    cmr_document_id?: number
+    checklist?: ReceptionChecklistItem[]
+    has_damage?: boolean
   }
   measured?: { value: number; unit: string }
 }

@@ -97,8 +97,10 @@ def move_task_route(task_id):
     `to_status == 'Blocat'`) is `{responsible, next_action}`, `reception`
     (required only when moving a `Recepție` task to `Finalizat` —
     "Confirmă recepția") is `{vin, location_id, position_id, keys,
-    condition}`, and `measured` (required only when moving an `Îngrijire`
-    task to `Finalizat`) is `{value, unit}`.
+    condition, cmr_document_id, checklist, has_damage}` (Flux 01: a signed
+    CMR document id, the completed inspection checklist, and the damage
+    toggle — see services/reception.py), and `measured` (required only when
+    moving an `Îngrijire` task to `Finalizat`) is `{value, unit}`.
 
     Cross-tenant write guard: the task's own company (via its vehicle) must
     match the caller's company (see `_user_company_id`) — a task from

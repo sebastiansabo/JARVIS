@@ -44,6 +44,7 @@ from types import SimpleNamespace
 import pytest
 
 from database import get_cursor, get_db, release_db
+from logistics.repositories.document_repository import LogisticsDocumentRepository
 from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.location_repository import LocationRepository, PositionRepository
 from logistics.repositories.task_repository import TaskRepository
@@ -163,14 +164,34 @@ def _create_vehicle_and_reception_task(order_ref, event_ts=1000):
     return created['vehicle_id'], task
 
 
-def _reception_ctx(location_id, position_id):
+def _seed_cmr_doc(vehicle_id):
+    """A signed-CMR document row for the vehicle (type 'cmr') — reception now
+    requires one (R5). Returns its id."""
+    doc = LogisticsDocumentRepository().create({
+        'vehicle_id': vehicle_id,
+        'company_id': TEST_COMPANY_ID,
+        'document_type': 'cmr',
+        'title': 'CMR semnat',
+        'file_url': 'logistics/vehicles/x/cmr.pdf',
+    })
+    return doc['id']
+
+
+def _reception_ctx(location_id, position_id, cmr_document_id=999999,
+                   checklist=None, has_damage=False, condition='Bună'):
+    if checklist is None:
+        checklist = [{'item': 'Verificare exterior', 'done': True},
+                     {'item': 'Verificare interior', 'done': True}]
     return {
         'reception': {
             'vin': 'WVWZZZ1KZAW000001',
             'location_id': location_id,
             'position_id': position_id,
             'keys': 2,
-            'condition': 'Bună',
+            'condition': condition,
+            'cmr_document_id': cmr_document_id,
+            'checklist': checklist,
+            'has_damage': has_damage,
         },
     }
 
@@ -191,8 +212,10 @@ def _assert_untouched(task_id, vehicle_id):
 def test_confirm_reception_sets_and_confirms_vehicle_fields(require_real_db, bay, logistics_cleanup):
     vehicle_id, task = _create_vehicle_and_reception_task('AW-RECEP-01')
     history_repo = HistoryRepository()
+    cmr_id = _seed_cmr_doc(vehicle_id)
 
-    result = move_task(task['id'], 'Finalizat', _reception_ctx(bay['location_id'], bay['id']))
+    result = move_task(task['id'], 'Finalizat', _reception_ctx(bay['location_id'], bay['id'],
+                                                               cmr_document_id=cmr_id))
 
     assert result['status'] == 'Finalizat'
 
@@ -208,6 +231,10 @@ def test_confirm_reception_sets_and_confirms_vehicle_fields(require_real_db, bay
     assert vehicle['confirmed_fields']['location_id'] is True
     assert vehicle['confirmed_fields']['position_id'] is True
     assert vehicle['etapa_parc'] != 'În tranzit'
+    # Flux 01: the signed CMR and the completed checklist are persisted.
+    assert vehicle['received_cmr_document_id'] == cmr_id
+    assert len(vehicle['reception_checklist']) == 2
+    assert all(item['done'] for item in vehicle['reception_checklist'])
 
     history_rows = history_repo.list_history_for_vehicle(vehicle_id)
     reception_rows = [h for h in history_rows if h['event_type'] == 'reception_confirmed']
@@ -222,6 +249,38 @@ def test_confirm_reception_sets_and_confirms_vehicle_fields(require_real_db, bay
     # entry, it doesn't replace the one every move already writes.
     moved_rows = [h for h in history_rows if h['event_type'] == 'task_moved']
     assert len(moved_rows) == 1
+
+
+def test_reception_without_cmr_rejected(require_real_db, bay, logistics_cleanup):
+    """R5: a reception with no signed CMR document is rejected before any
+    write — the task and vehicle stay untouched."""
+    vehicle_id, task = _create_vehicle_and_reception_task('AW-RECEP-04')
+    ctx = _reception_ctx(bay['location_id'], bay['id'])
+    del ctx['reception']['cmr_document_id']
+
+    with pytest.raises(MoveError) as excinfo:
+        move_task(task['id'], 'Finalizat', ctx)
+    assert excinfo.value.code == 'reception_requires_cmr'
+
+    _assert_untouched(task['id'], vehicle_id)
+
+
+def test_reception_checklist_incomplete_rejected(require_real_db, bay, logistics_cleanup):
+    """R4: an inspection checklist with any un-ticked item is rejected (with a
+    valid CMR present, to isolate the checklist gate)."""
+    vehicle_id, task = _create_vehicle_and_reception_task('AW-RECEP-05')
+    cmr_id = _seed_cmr_doc(vehicle_id)
+    ctx = _reception_ctx(
+        bay['location_id'], bay['id'], cmr_document_id=cmr_id,
+        checklist=[{'item': 'Verificare exterior', 'done': True},
+                   {'item': 'Verificare interior', 'done': False}],
+    )
+
+    with pytest.raises(MoveError) as excinfo:
+        move_task(task['id'], 'Finalizat', ctx)
+    assert excinfo.value.code == 'reception_checklist_incomplete'
+
+    _assert_untouched(task['id'], vehicle_id)
 
 
 def test_reception_incomplete_rejected(require_real_db, bay, logistics_cleanup):
@@ -302,8 +361,9 @@ def test_older_intake_event_after_confirm_preserves_bay(require_real_db, bay, lo
     current spine updates an existing vehicle for it to protect against.)"""
     order_ref = 'AW-RECEP-03'
     vehicle_id, task = _create_vehicle_and_reception_task(order_ref, event_ts=1000)
+    cmr_id = _seed_cmr_doc(vehicle_id)
 
-    move_task(task['id'], 'Finalizat', _reception_ctx(bay['location_id'], bay['id']))
+    move_task(task['id'], 'Finalizat', _reception_ctx(bay['location_id'], bay['id'], cmr_document_id=cmr_id))
 
     confirmed_vehicle = LogisticsVehicleRepository().get_vehicle_by_id(vehicle_id)
     assert confirmed_vehicle['position_id'] == bay['id']
