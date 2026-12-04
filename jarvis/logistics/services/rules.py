@@ -16,10 +16,13 @@ No SQL here — all DB access goes through the Task 1 repositories bundled
 into RuleContext.
 """
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional
 
+from logistics.repositories.damage_repository import DamageRepository
 from logistics.repositories.dispo_stock_repository import DispoStockRepository
 from logistics.repositories.history_repository import HistoryRepository
+from logistics.repositories.outbound_event_repository import OutboundEventRepository
 from logistics.repositories.task_repository import TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 
@@ -44,6 +47,7 @@ _ASSOCIATION_ASOCIAT = 'Asociat'
 _ASSOCIATION_CLARIFICARE = 'În clarificare'
 _VIN_PLACEHOLDER_PREFIX = 'VIN:'
 _RESULT_IGNORED = 'ignored'
+_OUTBOUND_LIVRAT_DEALER = 'Livrat dealer'
 
 
 @dataclass
@@ -334,6 +338,7 @@ def handle_transport_in_derulare(ctx: RuleContext) -> Dict[str, Any]:
         outcome = _create_vehicle_with_reception_task(ctx)
     else:
         outcome = _backfill_existing_vehicle(ctx, existing)
+        _enqueue_livrat_dealer_on_association(ctx, existing)
 
     # The car is on its way now, so it's no longer just Curtici stock — drop
     # any mirror row the yard VIN lookup kept for it (R2, Task 3).
@@ -342,6 +347,27 @@ def handle_transport_in_derulare(ctx: RuleContext) -> Dict[str, Any]:
         DispoStockRepository().delete_by_vin(ctx.company_id, vin)
 
     return outcome
+
+
+def _enqueue_livrat_dealer_on_association(ctx: RuleContext, existing: Dict[str, Any]) -> None:
+    """R6 deferred enqueue: an unmatched ('în clarificare') reception that was
+    ALREADY received (etapa past 'În tranzit') has no real Dispo order to
+    report 'Livrat dealer' against until a feed event associates it. This
+    event just did (the backfill flipped association to Asociat), so enqueue it
+    now with the real order number. When the car is still in transit, the later
+    reception confirm handles the enqueue instead (moves._confirm_reception)."""
+    was_in_clarificare = existing.get('association_status') == _ASSOCIATION_CLARIFICARE
+    already_received = existing.get('etapa_parc') != _ETAPA_IN_TRANZIT
+    if not (was_in_clarificare and already_received):
+        return
+    vin = existing.get('vin') or ctx.payload.get('vin')
+    has_damage = DamageRepository().has_open_cmr_repair(existing['id'])
+    OutboundEventRepository().enqueue(
+        ctx.company_id, ctx.order_ref, vin, _OUTBOUND_LIVRAT_DEALER,
+        {'vin': vin, 'order_ref': ctx.order_ref,
+         'arrived_at': datetime.now(timezone.utc).isoformat(),
+         'has_damage': has_damage, 'dispo_status': _OUTBOUND_LIVRAT_DEALER},
+    )
 
 
 def handle_stoc_curtici(ctx: RuleContext) -> Dict[str, Any]:

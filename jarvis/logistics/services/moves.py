@@ -53,6 +53,7 @@ measured_result UPDATE and a dedicated `care_measured` history row
 reception, there's no separate generic `task_moved` row for this path — the
 one `care_measured` row IS this move's history entry.
 """
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from logistics.flow_steps import FLOW_DAMAGE_REPAIR
@@ -60,6 +61,7 @@ from logistics.repositories.damage_repository import DamageRepository
 from logistics.repositories.group_repository import GroupRepository
 from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.location_repository import LocationRepository, PositionRepository
+from logistics.repositories.outbound_event_repository import OutboundEventRepository
 from logistics.repositories.task_repository import TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 
@@ -73,6 +75,8 @@ _HISTORY_TASK_MOVED = 'task_moved'
 _HISTORY_RECEPTION_CONFIRMED = 'reception_confirmed'
 _HISTORY_CARE_MEASURED = 'care_measured'
 _HISTORY_REPAIR_CLOSED = 'repair_closed'
+_OUTBOUND_LIVRAT_DEALER = 'Livrat dealer'
+_ASSOCIATION_ASOCIAT = 'Asociat'
 _DEFAULT_ACTOR = 'user:unknown'
 
 # ctx['reception'] = {"vin","location_id","position_id","keys","condition"} --
@@ -291,6 +295,12 @@ def _confirm_reception(task: Dict[str, Any], to_status: str, task_patch: Dict[st
     vehicle_patch['reception_checklist'] = reception['checklist']
 
     has_damage = bool(reception.get('has_damage'))
+    # R6: enqueue 'Livrat dealer' for jarvis-alpha to pull — but ONLY for an
+    # associated car (an unmatched 'în clarificare' reception has no real
+    # Dispo order to report against yet; it's enqueued later, when a feed
+    # event associates it — see rules.handle_transport_in_derulare).
+    should_enqueue = old_vehicle.get('association_status') == _ASSOCIATION_ASOCIAT
+    arrived_at_iso = datetime.now(timezone.utc).isoformat()
 
     moved_old = {'status': old_status, 'task_id': task_id}
     moved_new = {'status': to_status, 'task_id': task_id}
@@ -328,6 +338,15 @@ def _confirm_reception(task: Dict[str, Any], to_status: str, task_patch: Dict[st
             vehicle_id, _HISTORY_RECEPTION_CONFIRMED, reception_old, reception_new,
             actor=actor, company_id=company_id, cursor=cursor,
         )
+        if should_enqueue:
+            OutboundEventRepository().enqueue(
+                company_id, old_vehicle.get('order_ref'), reception['vin'],
+                _OUTBOUND_LIVRAT_DEALER,
+                {'vin': reception['vin'], 'order_ref': old_vehicle.get('order_ref'),
+                 'arrived_at': arrived_at_iso, 'has_damage': has_damage,
+                 'dispo_status': _OUTBOUND_LIVRAT_DEALER},
+                cursor=cursor,
+            )
         return updated
 
     result = task_repo.execute_many(_work)
