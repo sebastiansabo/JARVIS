@@ -269,7 +269,7 @@ export function ParcList() {
                   </TableCell>
                   <TableCell>
                     {(() => {
-                      const b = docAlertBadge(row.doc_alert)
+                      const b = docAlertBadge(row.doc_alert, row.doc_alert_label)
                       return b ? <Badge variant={b.variant}>{b.label}</Badge> : <span className="text-muted-foreground">—</span>
                     })()}
                   </TableCell>

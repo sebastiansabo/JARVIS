@@ -271,10 +271,13 @@ def create_schema_logistics(conn, cursor):
             caption TEXT,
             file_size INTEGER,
             uploaded_by INTEGER,
+            is_cover BOOLEAN NOT NULL DEFAULT FALSE,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lvphoto_vehicle ON logistics_vehicle_photos(vehicle_id)')
+    # the user-chosen cover photo for the Fișă/Dash card (added after launch)
+    cursor.execute('ALTER TABLE logistics_vehicle_photos ADD COLUMN IF NOT EXISTS is_cover BOOLEAN NOT NULL DEFAULT FALSE')
 
     # ── Logistics-own damage records (Fișă → Daune "Adaugă daună"). Structured:
     # zone + description + severity + an optional photo (Spaces key). ──

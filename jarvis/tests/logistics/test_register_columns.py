@@ -35,6 +35,8 @@ def test_next_task_and_doc_alert_expired(require_real_db, logistics_cleanup):
     row = _row_for('AW-REG-1')
     assert row['next_task']['action'] == 'RAR'
     assert row['doc_alert'] == 'expired'
+    # names the urgent document so the register can say which one expired
+    assert row['doc_alert_label'] == 'itp'
 
 
 def test_doc_alert_expiring_and_none(require_real_db, logistics_cleanup):
@@ -46,5 +48,7 @@ def test_doc_alert_expiring_and_none(require_real_db, logistics_cleanup):
     vrepo.create_vehicle({'order_ref': 'AW-REG-3', 'model': 'Q5', 'company_id': TEST_COMPANY_ID})  # no docs/tasks
 
     assert _row_for('AW-REG-2')['doc_alert'] == 'expiring'
+    assert _row_for('AW-REG-2')['doc_alert_label'] == 'rca'
     assert _row_for('AW-REG-3')['doc_alert'] == 'none'
+    assert _row_for('AW-REG-3')['doc_alert_label'] is None
     assert _row_for('AW-REG-3')['next_task'] is None

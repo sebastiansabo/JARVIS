@@ -137,11 +137,16 @@ export function nextTaskLabel(nextTask: ParcVehicleRow['next_task']): string {
   return `${nextTask.action} · ${when}`
 }
 
-/** Badge for the register's document-expiry column, or null when nothing expires. */
+/** Badge for the register's document-expiry column, or null when nothing expires.
+ *  When the backend names the urgent document (doc_alert_label) the badge shows
+ *  it ("RCA expirat") instead of a generic rollup. */
 export function docAlertBadge(
   status: ParcVehicleRow['doc_alert'],
+  label?: string | null,
 ): { label: string; variant: 'destructive' | 'secondary' } | null {
-  if (status === 'expired') return { label: 'Document expirat', variant: 'destructive' }
-  if (status === 'expiring') return { label: 'Document expiră', variant: 'secondary' }
+  const name = label?.trim()
+  const named = name ? name.charAt(0).toUpperCase() + name.slice(1) : null
+  if (status === 'expired') return { label: named ? `${named} expirat` : 'Document expirat', variant: 'destructive' }
+  if (status === 'expiring') return { label: named ? `${named} expiră` : 'Document expiră', variant: 'secondary' }
   return null
 }

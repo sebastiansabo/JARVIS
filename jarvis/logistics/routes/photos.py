@@ -53,6 +53,22 @@ def upload_vehicle_photo(vehicle_id):
     return jsonify({'photo': photo}), 201
 
 
+@logistics_bp.route('/api/logistics/photos/<int:photo_id>/cover', methods=['POST'])
+@login_required
+@logistics_required
+def set_vehicle_photo_cover(photo_id):
+    """Mark this photo as the vehicle's cover (own-company). Clears any prior
+    cover on the same vehicle."""
+    photo = _photo_repo.get_by_id(photo_id)
+    if photo is None:
+        return jsonify({'error': 'Not found'}), 404
+    caller = _user_company_id()
+    if caller is None or photo.get('company_id') != caller:
+        return jsonify({'error': 'Forbidden'}), 403
+    _photo_repo.set_cover(photo_id, photo['vehicle_id'], caller)
+    return jsonify({'cover': photo_id}), 200
+
+
 @logistics_bp.route('/api/logistics/photos/<int:photo_id>', methods=['DELETE'])
 @login_required
 @logistics_required

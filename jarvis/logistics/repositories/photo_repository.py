@@ -32,3 +32,12 @@ class PhotoRepository(BaseRepository):
 
     def delete(self, photo_id: int) -> int:
         return self.execute('DELETE FROM logistics_vehicle_photos WHERE id = %s', (photo_id,))
+
+    def set_cover(self, photo_id: int, vehicle_id: int, company_id: int) -> int:
+        """Mark one photo as the vehicle's cover and clear the rest, in a single
+        statement so there is never more than one cover. Own-company scoped."""
+        sql = (
+            'UPDATE logistics_vehicle_photos SET is_cover = (id = %s) '
+            'WHERE vehicle_id = %s AND company_id = %s'
+        )
+        return self.execute(sql, (photo_id, vehicle_id, company_id), returning=False)

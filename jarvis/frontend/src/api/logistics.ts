@@ -41,6 +41,7 @@ export interface ParcVehicleRow {
   next_task: { action: string | null; due_at: string | null } | null
   /** Worst document-expiry status across the car's documents. */
   doc_alert: 'none' | 'expiring' | 'expired'
+  doc_alert_label: string | null
 }
 
 export type ParcSortDir = 'asc' | 'desc'
@@ -460,6 +461,7 @@ export interface LogisticsPhoto {
   id: number
   url: string | null
   caption: string | null
+  is_cover: boolean
   created_at: string
 }
 
@@ -593,6 +595,8 @@ export const logisticsApi = {
     api.post<{ photo: LogisticsPhoto }>(`/api/logistics/vehicles/${vehicleId}/photos`, form),
   deletePhoto: (photoId: number) =>
     api.delete<{ deleted: number }>(`/api/logistics/photos/${photoId}`),
+  setCoverPhoto: (photoId: number) =>
+    api.post<{ cover: number }>(`/api/logistics/photos/${photoId}/cover`, {}),
   addDamage: (vehicleId: number, form: FormData) =>
     api.post<{ damage: LogisticsDamage }>(`/api/logistics/vehicles/${vehicleId}/damages`, form),
   deleteDamage: (damageId: number) =>

@@ -97,3 +97,28 @@ def test_photo_delete_blocked_for_other_company(app, monkeypatch, require_real_d
                                       'url': 'logistics/vehicles/1/x.jpg'})
     client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
     assert client.delete(f'/api/logistics/photos/{other["id"]}').status_code == 403
+
+
+def test_photo_set_cover_enforces_single_cover(app, monkeypatch, require_real_db, logistics_cleanup):
+    vid = _seed_vehicle()
+    repo = PhotoRepository()
+    a = repo.create({'vehicle_id': vid, 'company_id': TEST_COMPANY_ID, 'url': 'logistics/vehicles/1/a.jpg'})
+    b = repo.create({'vehicle_id': vid, 'company_id': TEST_COMPANY_ID, 'url': 'logistics/vehicles/1/b.jpg'})
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+
+    assert client.post(f'/api/logistics/photos/{a["id"]}/cover').status_code == 200
+    covers = {r['id']: r['is_cover'] for r in repo.list_by_vehicle(vid)}
+    assert covers[a['id']] and not covers[b['id']]
+
+    # choosing another cover clears the previous one — never two covers
+    assert client.post(f'/api/logistics/photos/{b["id"]}/cover').status_code == 200
+    covers = {r['id']: r['is_cover'] for r in repo.list_by_vehicle(vid)}
+    assert covers[b['id']] and not covers[a['id']]
+
+
+def test_photo_set_cover_blocked_for_other_company(app, monkeypatch, require_real_db, logistics_cleanup):
+    vid = _seed_vehicle()
+    other = PhotoRepository().create({'vehicle_id': vid, 'company_id': _OTHER_COMPANY,
+                                      'url': 'logistics/vehicles/1/x.jpg'})
+    client = _client_as(app, monkeypatch, TEST_COMPANY_ID)
+    assert client.post(f'/api/logistics/photos/{other["id"]}/cover').status_code == 403

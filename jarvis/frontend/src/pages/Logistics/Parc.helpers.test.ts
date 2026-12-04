@@ -150,4 +150,12 @@ describe('docAlertBadge', () => {
   it('none → null (no badge)', () => {
     expect(docAlertBadge('none')).toBeNull()
   })
+  it('names the document when a label is given, capitalized', () => {
+    expect(docAlertBadge('expired', 'rca')?.label).toBe('Rca expirat')
+    expect(docAlertBadge('expiring', 'ITP')?.label).toBe('ITP expiră')
+  })
+  it('falls back to the generic label when none is given', () => {
+    expect(docAlertBadge('expired', null)?.label).toBe('Document expirat')
+    expect(docAlertBadge('expired', '  ')?.label).toBe('Document expirat')
+  })
 })

@@ -261,7 +261,16 @@ class LogisticsVehicleRepository(BaseRepository):
                    WHEN bool_or(d.expires_on <= CURRENT_DATE + {_EXPIRY_WARN_DAYS}) THEN 'expiring'
                    ELSE 'none' END
                    FROM logistics_vehicle_documents d
-                   WHERE d.vehicle_id = v.id AND d.expires_on IS NOT NULL) AS doc_alert
+                   WHERE d.vehicle_id = v.id AND d.expires_on IS NOT NULL) AS doc_alert,
+                -- the single most-urgent document in the alert window, so the
+                -- register can name it ("RCA expirat") instead of a generic badge.
+                -- ORDER BY expires_on ASC surfaces the most overdue (if any
+                -- expired) else the soonest-expiring, matching doc_alert above.
+                (SELECT d.document_type
+                   FROM logistics_vehicle_documents d
+                   WHERE d.vehicle_id = v.id AND d.expires_on IS NOT NULL
+                     AND d.expires_on <= CURRENT_DATE + {_EXPIRY_WARN_DAYS}
+                   ORDER BY d.expires_on ASC LIMIT 1) AS doc_alert_label
             FROM logistics_vehicles v
             LEFT JOIN logistics_locations l ON v.location_id = l.id
             LEFT JOIN logistics_positions p ON v.position_id = p.id

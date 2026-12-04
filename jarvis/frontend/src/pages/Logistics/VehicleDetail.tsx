@@ -1,10 +1,16 @@
-import { useState } from 'react'
+import { createContext, useContext, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import {
   ArrowLeft, Car, MapPin, KeyRound, Plus, Trash2, ExternalLink, Clock, Wrench, TriangleAlert,
+  GripVertical, FileText, Receipt, Camera, Star,
 } from 'lucide-react'
+import {
+  DndContext, closestCenter, PointerSensor, useSensor, useSensors, type DragEndEvent,
+} from '@dnd-kit/core'
+import { SortableContext, rectSortingStrategy, useSortable, arrayMove } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card } from '@/components/ui/card'
@@ -25,10 +31,11 @@ import {
 import { extractErrorMessage } from './Parc.helpers'
 import { historyEventLabel, formatHistoryDiff } from './VehicleDetail.helpers'
 
-// Fișa mașinii — the car's full profile. A Sinteză-first overview (identity +
-// custody + activity + the editable Costuri/Documente), with Pregătire,
-// Îngrijire and Istoric alongside it. Îngrijire/Costuri/Documente are editable
-// only on an own-company car (can_write); cross-company views are read-only.
+// Fișa mașinii — the car's full profile. A Dash-first overview (identity +
+// custody + activity + the editable Costuri/Documente, as drag-to-reorder
+// cards), with Pregătire, Îngrijire and Istoric alongside it.
+// Îngrijire/Costuri/Documente are editable only on an own-company car
+// (can_write); cross-company views are read-only.
 
 function fmtDate(value: string | null | undefined): string {
   if (!value) return '—'
@@ -75,6 +82,12 @@ export default function VehicleDetail() {
   })
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['logistics', 'vehicle', vehicleId] })
+  const [tab, setTab] = useState('dash')
+  const [cols, setCols] = useState(loadDashCols)
+  const pickCols = (n: number) => {
+    setCols(n)
+    try { localStorage.setItem(DASH_COLS_KEY, String(n)) } catch { /* ignore */ }
+  }
 
   const back = (
     <Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" onClick={() => navigate(-1)}>
@@ -100,42 +113,50 @@ export default function VehicleDetail() {
     <div className="space-y-3">
       {back}
 
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{vehicle.model || 'Vehicul'}</h1>
-          <p className="mt-0.5 text-sm text-muted-foreground">{subtitle}</p>
-        </div>
-      </div>
-
-      <div className="grid gap-2 sm:grid-cols-3">
-        <StatusCard icon={<Car className="h-5 w-5" />} label="Etapă Parc" value={vehicle.etapa_parc} />
-        <StatusCard icon={<MapPin className="h-5 w-5" />} label="Destinație estimată"
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <h1 className="text-2xl font-bold tracking-tight">{vehicle.model || 'Vehicul'}</h1>
+        {subtitle && <span className="text-sm text-muted-foreground">{subtitle}</span>}
+        <StatusTag icon={<Car className="h-3.5 w-3.5" />} value={vehicle.etapa_parc}
+          className={vehicle.etapa_parc === 'În stoc'
+            ? 'border-transparent bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+            : undefined} />
+        <StatusTag icon={<MapPin className="h-3.5 w-3.5" />}
           value={vehicle.location_name || vehicle.destinatie || '—'} />
-        <StatusCard icon={<KeyRound className="h-5 w-5" />} label="Predare" value={vehicle.predare} />
+        <StatusTag icon={<KeyRound className="h-3.5 w-3.5" />} value={vehicle.predare}
+          className={vehicle.predare === 'Predat'
+            ? 'border-transparent bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+            : 'border-transparent bg-amber-500/15 text-amber-700 dark:text-amber-500'} />
       </div>
 
-      <Tabs defaultValue="sinteza">
-        <TabsList>
-          <TabsTrigger value="sinteza">Sinteză</TabsTrigger>
-          <TabsTrigger value="pregatire">Pregătire</TabsTrigger>
-          <TabsTrigger value="ingrijire">Îngrijire</TabsTrigger>
-          <TabsTrigger value="poze">Poze & Daune</TabsTrigger>
-          <TabsTrigger value="istoric">Istoric</TabsTrigger>
-        </TabsList>
+      <Tabs value={tab} onValueChange={setTab}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TabsList>
+            <TabsTrigger value="dash">Dash</TabsTrigger>
+            <TabsTrigger value="pregatire">Pregătire</TabsTrigger>
+            <TabsTrigger value="ingrijire">Îngrijire</TabsTrigger>
+            <TabsTrigger value="poze">Poze & Daune</TabsTrigger>
+            <TabsTrigger value="istoric">Istoric</TabsTrigger>
+          </TabsList>
+          {tab === 'dash' && <DashColsSelector cols={cols} onChange={pickCols} />}
+        </div>
 
-        <TabsContent value="sinteza">
-          <div className="grid gap-3 lg:grid-cols-2">
-            <DateVehiculCard vehicle={vehicle} />
-            <CustodieCard vehicle={vehicle} checklist={checklist} />
-            <ActivitatiCard tasks={tasks} />
-            <ProgramariCard tasks={tasks} />
-            <CosturiCard
-              costs={logistics_costs} carparkCount={carpark.costs.length} canWrite={can_write}
-              vehicleId={vehicleId} onChanged={invalidate} />
-            <DocumenteCard
-              documents={logistics_documents} carparkCount={carpark.documents.length} canWrite={can_write}
-              vehicleId={vehicleId} onChanged={invalidate} />
-          </div>
+        <TabsContent value="dash">
+          <DashGrid cols={cols} cards={[
+            { id: 'date', node: <DateVehiculCard vehicle={vehicle} /> },
+            { id: 'poza', node: <PhotoCard photos={data.logistics_photos} /> },
+            { id: 'custodie', node: <CustodieCard vehicle={vehicle} checklist={checklist} /> },
+            { id: 'activitati', node: <ActivitatiCard tasks={tasks} /> },
+            { id: 'costuri', node: (
+              <CosturiCard
+                costs={logistics_costs} carparkCount={carpark.costs.length} canWrite={can_write}
+                vehicleId={vehicleId} onChanged={invalidate} />
+            ) },
+            { id: 'documente', node: (
+              <DocumenteCard
+                documents={logistics_documents} carparkCount={carpark.documents.length} canWrite={can_write}
+                vehicleId={vehicleId} onChanged={invalidate} />
+            ) },
+          ]} />
         </TabsContent>
 
         <TabsContent value="pregatire">
@@ -160,24 +181,169 @@ export default function VehicleDetail() {
   )
 }
 
-function StatusCard({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+// Dash cards are drag-to-reorder; the chosen order is a per-browser preference
+// kept in localStorage. Unknown saved ids are dropped and new ones appended, so
+// adding/removing a card never leaves a stale layout.
+const DASH_ORDER_KEY = 'logistics.fisa.dashOrder.v2'
+
+function loadDashOrder(ids: string[]): string[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(DASH_ORDER_KEY) || 'null')
+    if (Array.isArray(saved)) {
+      const known = saved.filter((id): id is string => typeof id === 'string' && ids.includes(id))
+      return [...known, ...ids.filter((id) => !known.includes(id))]
+    }
+  } catch { /* ignore malformed storage */ }
+  return ids
+}
+
+// Column count is a per-browser preference too. Static class strings (not
+// `grid-cols-${n}`) so Tailwind's JIT actually generates them.
+const DASH_COLS_KEY = 'logistics.fisa.dashCols.v1'
+const COL_OPTIONS = [2, 3, 4] as const
+const COL_CLASS: Record<number, string> = {
+  2: 'sm:grid-cols-2',
+  3: 'sm:grid-cols-2 lg:grid-cols-3',
+  4: 'sm:grid-cols-2 lg:grid-cols-4',
+}
+
+function loadDashCols(): number {
+  try {
+    const n = Number(localStorage.getItem(DASH_COLS_KEY))
+    if (COL_OPTIONS.includes(n as 2 | 3 | 4)) return n
+  } catch { /* ignore */ }
+  return 3
+}
+
+function DashColsSelector({ cols, onChange }: { cols: number; onChange: (n: number) => void }) {
   return (
-    <Card className="flex items-center gap-2.5 p-3">
-      <span className="grid h-9 w-9 place-items-center rounded-lg bg-muted text-muted-foreground">{icon}</span>
-      <div className="min-w-0">
-        <p className="text-xs text-muted-foreground">{label}</p>
-        <p className="truncate font-semibold">{value}</p>
+    <div className="flex items-center gap-2">
+      <span className="text-xs text-muted-foreground">Coloane</span>
+      <div className="inline-flex rounded-lg border border-border/60 p-0.5">
+        {COL_OPTIONS.map((n) => (
+          <button
+            key={n} type="button" onClick={() => onChange(n)}
+            aria-pressed={cols === n}
+            className={`h-7 w-7 rounded-md text-sm font-medium transition ${
+              cols === n ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >{n}</button>
+        ))}
       </div>
-    </Card>
+    </div>
   )
 }
 
-function SectionCard({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
+function DashGrid({ cards, cols }: { cards: { id: string; node: React.ReactNode }[]; cols: number }) {
+  const ids = cards.map((c) => c.id)
+  const [order, setOrder] = useState(() => loadDashOrder(ids))
+  const byId = new Map(cards.map((c) => [c.id, c.node]))
+  // distance:8 so a click inside a card (buttons, links) still fires — a drag
+  // only begins once the pointer actually moves.
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }))
+
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (!over || active.id === over.id) return
+    const next = arrayMove(order, order.indexOf(String(active.id)), order.indexOf(String(over.id)))
+    setOrder(next)
+    try { localStorage.setItem(DASH_ORDER_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+  }
+
   return (
-    <Card className="p-4">
-      <div className="mb-2 flex items-center justify-between gap-2">
-        <h2 className="font-semibold">{title}</h2>
-        {action}
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+      <SortableContext items={order} strategy={rectSortingStrategy}>
+        <div className={`grid items-stretch gap-3 ${COL_CLASS[cols]}`}>
+          {order.map((id) => <SortableCard key={id} id={id}>{byId.get(id)}</SortableCard>)}
+        </div>
+      </SortableContext>
+    </DndContext>
+  )
+}
+
+// The sortable listeners live out here, but the drag handle wants to render
+// inline with each card's title (inside SectionCard). Context passes them down
+// so the handle sits in the header without prop-drilling through every card.
+type DragHandleProps = {
+  attributes: React.HTMLAttributes<HTMLElement>
+  listeners: Record<string, (event: unknown) => void> | undefined
+}
+const DragHandleContext = createContext<DragHandleProps | null>(null)
+
+function DragHandle() {
+  const ctx = useContext(DragHandleContext)
+  if (!ctx) return null
+  return (
+    <button
+      type="button" {...ctx.attributes} {...ctx.listeners}
+      aria-label="Trage pentru a reordona"
+      className="shrink-0 touch-none cursor-grab rounded text-muted-foreground/30 transition hover:text-muted-foreground active:cursor-grabbing"
+    >
+      <GripVertical className="h-4 w-4" />
+    </button>
+  )
+}
+
+function SortableCard({ id, children }: { id: string; children: React.ReactNode }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id })
+  const style = { transform: CSS.Transform.toString(transform), transition }
+  return (
+    <div
+      ref={setNodeRef} style={style}
+      // flat at rest; a whisper of elevation only while lifted (Apple's deference)
+      className={`h-full rounded-2xl ${isDragging ? 'z-10 opacity-85 shadow-xl' : ''}`}
+    >
+      <DragHandleContext.Provider value={{ attributes, listeners } as DragHandleProps}>
+        {children}
+      </DragHandleContext.Provider>
+    </div>
+  )
+}
+
+function StatusTag({ icon, value, className }: { icon: React.ReactNode; value: string; className?: string }) {
+  return (
+    <Badge variant="secondary" className={`gap-1 font-normal ${className ?? ''}`}>
+      {icon}
+      {value || '—'}
+    </Badge>
+  )
+}
+
+// Soft per-card icon tints — Apple Settings' colored-glyph vocabulary. Low-fill
+// (/10) so colour identifies without shouting; each Dash card gets its own hue.
+const TINTS = {
+  blue: 'bg-blue-500/10 text-blue-600 dark:text-blue-400',
+  violet: 'bg-violet-500/10 text-violet-600 dark:text-violet-400',
+  amber: 'bg-amber-500/10 text-amber-600 dark:text-amber-500',
+  teal: 'bg-teal-500/10 text-teal-600 dark:text-teal-400',
+  emerald: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+  indigo: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400',
+  rose: 'bg-rose-500/10 text-rose-600 dark:text-rose-400',
+} as const
+
+// Semantic status colour — the one place colour must carry meaning, not decorate.
+function taskStatusClass(status: string): string {
+  if (status === 'Finalizat') return 'border-transparent bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+  if (status === 'În lucru') return 'border-transparent bg-blue-500/15 text-blue-700 dark:text-blue-400'
+  return 'border-transparent bg-muted text-muted-foreground'
+}
+
+function SectionCard({ title, icon, tint = 'blue', action, children }: {
+  title: string; icon?: React.ReactNode; tint?: keyof typeof TINTS
+  action?: React.ReactNode; children: React.ReactNode
+}) {
+  return (
+    <Card className="h-full gap-0 rounded-2xl border-border/60 p-4 shadow-none">
+      <div className="mb-2 flex min-h-7 items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {icon && (
+            <span className={`grid h-6 w-6 shrink-0 place-items-center rounded-lg ${TINTS[tint]}`}>{icon}</span>
+          )}
+          <h2 className="truncate text-sm font-semibold tracking-tight">{title}</h2>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {action}
+          <DragHandle />
+        </div>
       </div>
       {children}
     </Card>
@@ -186,9 +352,9 @@ function SectionCard({ title, action, children }: { title: string; action?: Reac
 
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b py-1.5 text-sm last:border-b-0">
+    <div className="flex items-baseline justify-between gap-3 border-b border-border/40 py-1.5 text-sm leading-tight last:border-b-0">
       <span className="text-muted-foreground">{label}</span>
-      <span className="text-right font-medium">{value}</span>
+      <span className="text-right font-medium tabular-nums">{value}</span>
     </div>
   )
 }
@@ -196,7 +362,7 @@ function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
 function DateVehiculCard({ vehicle }: { vehicle: FisaVehicle }) {
   const bay = [vehicle.location_name, vehicle.position_code].filter(Boolean).join(' / ')
   return (
-    <SectionCard title="Date vehicul">
+    <SectionCard title="Date vehicul" icon={<Car className="h-3.5 w-3.5" />} tint="blue">
       <InfoRow label="VIN" value={vehicle.vin || 'De confirmat la recepție'} />
       <InfoRow label="Comandă" value={vehicle.order_ref} />
       <InfoRow label="Număr auto" value={vehicle.plate || '—'} />
@@ -208,12 +374,32 @@ function DateVehiculCard({ vehicle }: { vehicle: FisaVehicle }) {
   )
 }
 
+function PhotoCard({ photos }: { photos: LogisticsPhoto[] }) {
+  // the chosen cover wins; otherwise the first photo with a safe (http/s) URL
+  const cover = photos.find((p) => p.is_cover && safeHref(p.url)) ?? photos.find((p) => safeHref(p.url))
+  const src = cover ? safeHref(cover.url) : null
+  return (
+    <SectionCard title="Poză vehicul" icon={<Camera className="h-3.5 w-3.5" />} tint="rose">
+      {src ? (
+        <img
+          src={src} alt={cover?.caption || 'Poză vehicul'} loading="lazy"
+          className="aspect-video w-full rounded-lg border border-border/60 bg-muted/40 object-contain object-center"
+        />
+      ) : (
+        <div className="grid aspect-video w-full place-items-center rounded-lg border border-dashed border-border/60 text-sm text-muted-foreground">
+          Fără poză
+        </div>
+      )}
+    </SectionCard>
+  )
+}
+
 function CustodieCard({ vehicle, checklist }: { vehicle: FisaVehicle; checklist: { items: unknown[] } | null }) {
   const cf = (vehicle.confirmed_fields || {}) as Record<string, unknown>
   const val = (v: unknown) => (v == null || v === '' ? '—' : String(v))
   const conditions = (checklist?.items ?? []).map((i) => (typeof i === 'string' ? i : JSON.stringify(i)))
   return (
-    <SectionCard title="Custodie și predare">
+    <SectionCard title="Custodie și predare" icon={<KeyRound className="h-3.5 w-3.5" />} tint="violet">
       <InfoRow label="Recepționat" value={vehicle.arrived_at ? fmtDate(vehicle.arrived_at) : '—'} />
       <InfoRow label="Chei" value={val(cf.keys)} />
       <InfoRow label="Stare constatată" value={val(cf.condition)} />
@@ -236,12 +422,12 @@ function CustodieCard({ vehicle, checklist }: { vehicle: FisaVehicle; checklist:
 
 function TaskLine({ task }: { task: FisaTask }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b py-1.5 text-sm last:border-b-0">
+    <div className="flex flex-wrap items-center gap-2 border-b border-border/50 py-1 text-sm last:border-b-0">
       <span className="font-medium">{task.action || task.type}</span>
       <span className="text-xs text-muted-foreground">
         {task.assignee}{task.due_at ? ` · ${fmtDate(task.due_at)}` : ''}
       </span>
-      <Badge variant="secondary" className="ml-auto">{task.status}</Badge>
+      <Badge variant="outline" className={`ml-auto ${taskStatusClass(task.status)}`}>{task.status}</Badge>
     </div>
   )
 }
@@ -249,21 +435,10 @@ function TaskLine({ task }: { task: FisaTask }) {
 function ActivitatiCard({ tasks }: { tasks: FisaTask[] }) {
   const open = tasks.filter((t) => t.status !== 'Finalizat')
   return (
-    <SectionCard title="Activități">
+    <SectionCard title="Activități" icon={<Wrench className="h-3.5 w-3.5" />} tint="amber">
       {open.length === 0
         ? <p className="py-1.5 text-sm text-muted-foreground">Fără activități.</p>
         : open.map((t) => <TaskLine key={t.id} task={t} />)}
-    </SectionCard>
-  )
-}
-
-function ProgramariCard({ tasks }: { tasks: FisaTask[] }) {
-  const planned = tasks.filter((t) => t.due_at && t.status !== 'Finalizat')
-  return (
-    <SectionCard title="Programări">
-      {planned.length === 0
-        ? <p className="py-1.5 text-sm text-muted-foreground">Fără programări.</p>
-        : planned.map((t) => <TaskLine key={t.id} task={t} />)}
     </SectionCard>
   )
 }
@@ -278,13 +453,13 @@ function CosturiCard({ costs, carparkCount, canWrite, vehicleId, onChanged }: {
     onError: (e) => toast.error(extractErrorMessage(e)),
   })
   return (
-    <SectionCard title="Costuri" action={canWrite && (
+    <SectionCard title="Costuri" icon={<Receipt className="h-3.5 w-3.5" />} tint="emerald" action={canWrite && (
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> Adaugă cost</Button>
     )}>
       {costs.length === 0
         ? <p className="py-1.5 text-sm text-muted-foreground">Fără costuri de logistică.</p>
         : costs.map((c) => (
-          <div key={c.id} className="flex items-center gap-2 border-b py-1.5 text-sm last:border-b-0">
+          <div key={c.id} className="flex items-center gap-2 border-b border-border/50 py-1 text-sm last:border-b-0">
             <span className="font-medium">{c.description || c.cost_type}</span>
             <Badge variant="outline">{c.cost_type}</Badge>
             <span className="ml-auto tabular-nums">{c.amount ?? 0} {c.currency || ''}</span>
@@ -372,27 +547,27 @@ function DocumenteCard({ documents, carparkCount, canWrite, vehicleId, onChanged
     onError: (e) => toast.error(extractErrorMessage(e)),
   })
   return (
-    <SectionCard title="Documente" action={canWrite && (
+    <SectionCard title="Documente" icon={<FileText className="h-3.5 w-3.5" />} tint="indigo" action={canWrite && (
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> Încarcă document</Button>
     )}>
       {documents.length === 0
         ? <p className="py-1.5 text-sm text-muted-foreground">Fără documente de logistică.</p>
         : documents.map((d) => (
-          <div key={d.id} className="flex items-center gap-2 border-b py-1.5 text-sm last:border-b-0">
+          <div key={d.id} className="flex items-center gap-2 border-b border-border/50 py-1 text-sm last:border-b-0">
             {safeHref(d.file_url)
               ? <a href={safeHref(d.file_url)!} target="_blank" rel="noopener noreferrer"
                   className="flex items-center gap-1 font-medium text-primary hover:underline">
                   {d.title || d.document_type}<ExternalLink className="h-3 w-3" /></a>
               : <span className="font-medium">{d.title || d.document_type}</span>}
             <Badge variant="outline">{d.document_type}</Badge>
-            {(() => {
-              const s = docExpiryStatus(d.expires_on)
-              if (s === 'none') return null
-              return (
-                <Badge variant={s === 'expired' ? 'destructive' : 'secondary'}>
-                  {s === 'expired' ? 'expirat' : 'expiră curând'}
-                </Badge>
-              )
+            {d.expires_on && (() => {
+              // valid = green, close-to-expiry = yellow, past = red
+              const cfg = {
+                expired: { label: 'expirat', cls: 'bg-red-500/15 text-red-700 dark:text-red-400' },
+                expiring: { label: 'expiră curând', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-500' },
+                none: { label: 'valabil', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400' },
+              }[docExpiryStatus(d.expires_on)]
+              return <Badge variant="outline" className={`border-transparent ${cfg.cls}`}>{cfg.label}</Badge>
             })()}
             {canWrite && (
               <Button size="icon" variant="ghost" className="ml-auto h-7 w-7 text-muted-foreground"
@@ -574,23 +749,47 @@ function PozeDauneTab({ photos, damages, canWrite, vehicleId, onChanged }: {
     onSuccess: () => { toast.success('Daună ștearsă.'); onChanged() },
     onError: (e) => toast.error(extractErrorMessage(e)),
   })
+  const setCover = useMutation({
+    mutationFn: (id: number) => logisticsApi.setCoverPhoto(id),
+    onSuccess: () => { toast.success('Copertă setată.'); onChanged() },
+    onError: (e) => toast.error(extractErrorMessage(e)),
+  })
+  // lightbox: any thumbnail opens a zoomable popup (click the image to magnify)
+  const [zoom, setZoom] = useState<{ src: string; caption: string | null } | null>(null)
+  const [zoomed, setZoomed] = useState(false)
+  const openZoom = (src: string, caption: string | null) => { setZoomed(false); setZoom({ src, caption }) }
+  // damage photos live on the Daune records but belong in the Poze gallery too
+  const damagePhotos = damages.filter((d) => safeHref(d.photo_url))
+
   return (
     <div className="grid gap-3 lg:grid-cols-2">
       <SectionCard title="Poze" action={canWrite && (
         <Button size="sm" variant="outline" onClick={() => setPhotoOpen(true)}><Plus className="h-4 w-4" /> Adaugă poză</Button>
       )}>
-        {photos.length === 0
+        {photos.length === 0 && damagePhotos.length === 0
           ? <p className="py-1.5 text-sm text-muted-foreground">Fără poze.</p>
           : (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {photos.map((p) => {
                 const src = safeHref(p.url)
                 return (
-                  <div key={p.id} className="group relative overflow-hidden rounded-lg border">
+                  <div key={`p${p.id}`} className="group relative overflow-hidden rounded-lg border">
                     {src
-                      ? <img src={src} alt={p.caption || 'Poză'} className="aspect-square w-full object-cover" />
+                      ? <img src={src} alt={p.caption || 'Poză'} onClick={() => openZoom(src, p.caption)}
+                          className="aspect-square w-full cursor-zoom-in object-cover" />
                       : <div className="grid aspect-square w-full place-items-center bg-muted text-xs text-muted-foreground">fără imagine</div>}
                     {p.caption && <p className="truncate px-1.5 py-1 text-xs">{p.caption}</p>}
+                    {p.is_cover ? (
+                      <span className="absolute left-1 top-1 inline-flex items-center gap-1 rounded-md bg-amber-500/90 px-1.5 py-0.5 text-[11px] font-medium text-white">
+                        <Star className="h-3 w-3 fill-current" /> Copertă
+                      </span>
+                    ) : canWrite && src && (
+                      <Button size="icon" variant="secondary" title="Setează drept copertă"
+                        className="absolute left-1 top-1 h-6 w-6 opacity-0 transition-opacity group-hover:opacity-100"
+                        onClick={() => setCover.mutate(p.id)} aria-label="Setează drept copertă">
+                        <Star className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
                     {canWrite && (
                       <Button size="icon" variant="secondary"
                         className="absolute right-1 top-1 h-6 w-6 opacity-0 transition-opacity group-hover:opacity-100"
@@ -598,6 +797,19 @@ function PozeDauneTab({ photos, damages, canWrite, vehicleId, onChanged }: {
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
                     )}
+                  </div>
+                )
+              })}
+              {damagePhotos.map((d) => {
+                const src = safeHref(d.photo_url)!
+                return (
+                  <div key={`d${d.id}`} className="group relative overflow-hidden rounded-lg border">
+                    <img src={src} alt={d.zone || 'Daună'} onClick={() => openZoom(src, d.zone || 'Daună')}
+                      className="aspect-square w-full cursor-zoom-in object-cover" />
+                    <p className="truncate px-1.5 py-1 text-xs">{d.zone || 'Daună'}</p>
+                    <span className="absolute left-1 top-1 inline-flex items-center gap-1 rounded-md bg-amber-500/90 px-1.5 py-0.5 text-[11px] font-medium text-white">
+                      <TriangleAlert className="h-3 w-3" /> Daună
+                    </span>
                   </div>
                 )
               })}
@@ -612,13 +824,14 @@ function PozeDauneTab({ photos, damages, canWrite, vehicleId, onChanged }: {
         {damages.length === 0
           ? <p className="py-1.5 text-sm text-muted-foreground">Fără daune înregistrate.</p>
           : damages.map((d) => (
-            <div key={d.id} className="flex flex-wrap items-center gap-2 border-b py-1.5 text-sm last:border-b-0">
+            <div key={d.id} className="flex flex-wrap items-center gap-2 border-b border-border/50 py-1 text-sm last:border-b-0">
               <TriangleAlert className="h-4 w-4 shrink-0 text-amber-500" />
               <span className="font-medium">{d.zone || 'Daună'}</span>
               {d.description && <span className="text-muted-foreground">{d.description}</span>}
               {d.severity && <Badge variant={d.severity === 'mare' ? 'destructive' : 'secondary'}>{d.severity}</Badge>}
               {safeHref(d.photo_url) && (
-                <a href={safeHref(d.photo_url)!} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">poză</a>
+                <button type="button" onClick={() => openZoom(safeHref(d.photo_url)!, d.zone || 'Daună')}
+                  className="text-primary hover:underline">poză</button>
               )}
               {canWrite && (
                 <Button size="icon" variant="ghost" className="ml-auto h-7 w-7 text-muted-foreground"
@@ -630,6 +843,24 @@ function PozeDauneTab({ photos, damages, canWrite, vehicleId, onChanged }: {
           ))}
         {damageOpen && <AddDamageDialog vehicleId={vehicleId} onClose={() => setDamageOpen(false)} onDone={onChanged} />}
       </SectionCard>
+
+      {zoom && (
+        <Dialog open onOpenChange={(o) => !o && setZoom(null)}>
+          <DialogContent className="max-w-4xl">
+            <DialogHeader><DialogTitle>{zoom.caption || 'Poză'}</DialogTitle></DialogHeader>
+            <div className="max-h-[75vh] overflow-auto rounded-lg bg-muted/30">
+              <img
+                src={zoom.src} alt={zoom.caption || 'Poză'}
+                onClick={() => setZoomed((z) => !z)}
+                className={zoomed
+                  ? 'max-w-none cursor-zoom-out'
+                  : 'mx-auto max-h-[75vh] w-full cursor-zoom-in object-contain'}
+              />
+            </div>
+            <p className="text-center text-xs text-muted-foreground">Click pe imagine pentru zoom</p>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   )
 }
@@ -724,7 +955,7 @@ function AddDamageDialog({ vehicleId, onClose, onDone }: { vehicleId: number; on
 function IstoricTab({ history }: { history: FisaHistoryRow[] }) {
   if (!history.length) return <EmptyState title="Fără istoric" description="Nu există evenimente înregistrate." />
   return (
-    <Card className="divide-y">
+    <Card className="divide-y border-border/60 shadow-none">
       {history.map((row) => {
         const diff = formatHistoryDiff(row.old_value, row.new_value)
         return (
