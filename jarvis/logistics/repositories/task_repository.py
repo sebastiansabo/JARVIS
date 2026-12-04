@@ -73,6 +73,16 @@ class TaskRepository(BaseRepository):
     def get_task_by_id(self, task_id: int) -> Optional[Dict[str, Any]]:
         return self.query_one('SELECT * FROM logistics_tasks WHERE id = %s', (task_id,))
 
+    def get_by_flow_step(self, vehicle_id: int, flow_step: str) -> Optional[Dict[str, Any]]:
+        """The vehicle's task for a given Flux 01 flow step (tech_check,
+        cosmetic, plates, …), oldest first, or None. Readiness uses it to see
+        whether a preparation step is still open (status != Finalizat)."""
+        return self.query_one(
+            'SELECT * FROM logistics_tasks WHERE vehicle_id = %s AND flow_step = %s '
+            'ORDER BY id ASC LIMIT 1',
+            (vehicle_id, flow_step),
+        )
+
     def get_open_reception_task(self, vehicle_id: int) -> Optional[Dict[str, Any]]:
         """The vehicle's still-open (not Finalizat) Recepție task, or None.
 

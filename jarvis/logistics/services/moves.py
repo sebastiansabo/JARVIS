@@ -96,8 +96,12 @@ class MoveError(Exception):
     `code` — routes map this straight to a 400 `{error: code}` body; the
     frontend never has to parse a human sentence to know what went wrong."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, details=None):
         self.code = code
+        # Optional structured payload a route can surface alongside the code
+        # (e.g. mark_ready's `not_ready` carries the open blocker list). None
+        # for the common single-code gates — fully backward compatible.
+        self.details = details
         super().__init__(code)
 
 
