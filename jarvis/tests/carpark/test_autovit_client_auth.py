@@ -63,12 +63,14 @@ def test_401_invalidates_shared_cache_and_refetches(monkeypatch):
         lambda *a, **k: reqs.pop(0))
     c = _mk()
     c._request("GET", "/adverts/")
-    assert ac._AUTH_STATE[("cid", "dealer@x.ro")]["token"] == "new"
+    assert ac._AUTH_STATE[c._state_key()]["token"] == "new"
 
 def test_non_403_http_error_does_not_set_block(monkeypatch):
     monkeypatch.setattr("carpark.connectors.autovit.client.requests.post",
         lambda *a, **k: _Resp(400, {"error": "invalid_client"}, text='{"error":"invalid_client"}'))
+    c = _mk()
     with pytest.raises(requests.HTTPError):
-        _mk()._get_token()
-    assert ("cid", "dealer@x.ro") not in ac._AUTH_STATE or \
-           ac._AUTH_STATE[("cid", "dealer@x.ro")].get("blocked_until", 0) == 0
+        c._get_token()
+    key = c._state_key()
+    assert key not in ac._AUTH_STATE or \
+           ac._AUTH_STATE[key].get("blocked_until", 0) == 0

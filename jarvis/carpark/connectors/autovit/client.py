@@ -10,11 +10,12 @@ Auth flow:
   Body: username={email}&password={pwd}&grant_type=password
   → access_token (Bearer, 3600s TTL)
 """
+import hashlib
 import logging
 import os
 import threading
 import time
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, Tuple
 
 import requests
 
@@ -38,12 +39,15 @@ _CARS_CATEGORY_ID = 29
 # so a per-instance token cache never helps across requests — every
 # publish/sweep re-hits Autovit's /oauth/token/. This module-level state
 # shares the token across client instances within a worker process, keyed by
-# the credentials pair so distinct dealer accounts don't collide.
+# (base_url, client_id, hash(secret, username, password)) — see `_state_key` —
+# so distinct dealer accounts, hosts (sandbox vs prod) or rotated secrets don't
+# collide (a block or token minted for one must never leak to another), and no
+# plaintext secret is ever stored as a dict key.
 #
 # When Autovit's token endpoint returns 403 (WAF/rate-limit block), repeated
 # attempts only make it worse. _get_token trips a cooldown on 403 and
 # fast-fails (no network call) until it expires.
-_AUTH_STATE: Dict[Any, Dict[str, Any]] = {}
+_AUTH_STATE: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
 _AUTH_LOCK = threading.Lock()
 
 AUTH_BLOCK_MSG = "Autovit a blocat temporar autentificarea (403) — reîncearcă mai târziu."
@@ -54,13 +58,16 @@ def _auth_cooldown_seconds() -> int:
 
     Reads `AUTOVIT_AUTH_COOLDOWN_SECONDS`; defaults to 300 and never raises
     (a malformed/missing env value silently falls back to the default so a
-    typo'd deploy config can't crash the publish/sweep path).
+    typo'd deploy config can't crash the publish/sweep path). A valid but
+    negative value is clamped to 0 (a negative cooldown would land
+    `blocked_until` in the past and silently defeat the breaker); 0 itself
+    stays valid (disables the cooldown — one re-probe per call).
     """
     raw = os.environ.get('AUTOVIT_AUTH_COOLDOWN_SECONDS')
     if raw is None:
         return 300
     try:
-        return int(raw)
+        return max(0, int(raw))
     except ValueError:
         return 300
 
@@ -79,11 +86,25 @@ class AutovitClient:
         self._token: Optional[str] = None
         self._token_expires: float = 0
 
+    def _state_key(self) -> Tuple[str, str, str]:
+        """Key into the shared `_AUTH_STATE` for THIS client's credentials.
+
+        Includes `base_url` so the same dealer account pointed at the sandbox
+        (autovit.fixeads.com) vs production (www.autovit.ro) host can't share a
+        token or a 403 block. The secret, username and password are folded into
+        a SHA-256 digest (not stored in plaintext) so a rotated secret or a
+        different account gets a distinct key.
+        """
+        cred_digest = hashlib.sha256(
+            f"{self.client_secret}\0{self.username}\0{self.password}".encode()
+        ).hexdigest()
+        return (self.base_url, self.client_id, cred_digest)
+
     def _get_token(self) -> str:
         """Fetch or return the shared (per-process) cached OAuth2 access token.
 
-        Shared across AutovitClient instances for the same (client_id,
-        username) pair via module-level `_AUTH_STATE`, since a fresh client
+        Shared across AutovitClient instances for the same credentials
+        (see `_state_key`) via module-level `_AUTH_STATE`, since a fresh client
         is built per request/sweep tick and a per-instance cache never helps.
 
         A prior 403 from the token endpoint trips a cooldown (`blocked_until`)
@@ -91,7 +112,7 @@ class AutovitClient:
         WITHOUT making a network call, so a WAF/rate-limit block isn't hammered
         further by every subsequent request.
         """
-        key = (self.client_id, self.username)
+        key = self._state_key()
 
         with _AUTH_LOCK:
             state = _AUTH_STATE.get(key)
@@ -129,17 +150,19 @@ class AutovitClient:
             except requests.HTTPError as exc:
                 response = getattr(exc, 'response', None)
                 if response is not None and response.status_code == 403:
-                    blocked_until = time.time() + _auth_cooldown_seconds()
+                    # Compute the cooldown ONCE so the stored window and the
+                    # reported/logged retry_after can't diverge.
+                    cooldown = _auth_cooldown_seconds()
+                    blocked_until = time.time() + cooldown
                     _AUTH_STATE[key] = {
                         'token': None,
                         'expires': 0,
                         'blocked_until': blocked_until,
                     }
                     logger.warning('Autovit token endpoint returned 403 for %s — '
-                                    'cooling down for %ds', self.username,
-                                    _auth_cooldown_seconds())
+                                    'cooling down for %ds', self.username, cooldown)
                     raise AutovitAuthBlockedError(
-                        AUTH_BLOCK_MSG, retry_after=int(blocked_until - time.time())
+                        AUTH_BLOCK_MSG, retry_after=cooldown
                     ) from exc
                 raise
 
@@ -185,7 +208,7 @@ class AutovitClient:
         # must be released before calling _get_token (which re-acquires it).
         if resp.status_code == 401:
             with _AUTH_LOCK:
-                _AUTH_STATE.pop((self.client_id, self.username), None)
+                _AUTH_STATE.pop(self._state_key(), None)
             self._token = None
             token = self._get_token()
             headers['Authorization'] = f'Bearer {token}'
