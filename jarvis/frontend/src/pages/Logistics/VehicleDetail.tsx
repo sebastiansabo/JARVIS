@@ -97,17 +97,17 @@ export default function VehicleDetail() {
   const subtitle = [vehicle.order_ref, vehicle.destinatie].filter(Boolean).join(' · ')
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {back}
 
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">{vehicle.model || 'Vehicul'}</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{vehicle.model || 'Vehicul'}</h1>
           <p className="mt-0.5 text-sm text-muted-foreground">{subtitle}</p>
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-3">
         <StatusCard icon={<Car className="h-5 w-5" />} label="Etapă Parc" value={vehicle.etapa_parc} />
         <StatusCard icon={<MapPin className="h-5 w-5" />} label="Destinație estimată"
           value={vehicle.location_name || vehicle.destinatie || '—'} />
@@ -124,7 +124,7 @@ export default function VehicleDetail() {
         </TabsList>
 
         <TabsContent value="sinteza">
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid gap-3 lg:grid-cols-2">
             <DateVehiculCard vehicle={vehicle} />
             <CustodieCard vehicle={vehicle} checklist={checklist} />
             <ActivitatiCard tasks={tasks} />
@@ -162,8 +162,8 @@ export default function VehicleDetail() {
 
 function StatusCard({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
   return (
-    <Card className="flex items-center gap-3 p-4">
-      <span className="grid h-10 w-10 place-items-center rounded-lg bg-muted text-muted-foreground">{icon}</span>
+    <Card className="flex items-center gap-2.5 p-3">
+      <span className="grid h-9 w-9 place-items-center rounded-lg bg-muted text-muted-foreground">{icon}</span>
       <div className="min-w-0">
         <p className="text-xs text-muted-foreground">{label}</p>
         <p className="truncate font-semibold">{value}</p>
@@ -174,8 +174,8 @@ function StatusCard({ icon, label, value }: { icon: React.ReactNode; label: stri
 
 function SectionCard({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <Card className="p-5">
-      <div className="mb-3 flex items-center justify-between gap-2">
+    <Card className="p-4">
+      <div className="mb-2 flex items-center justify-between gap-2">
         <h2 className="font-semibold">{title}</h2>
         {action}
       </div>
@@ -186,7 +186,7 @@ function SectionCard({ title, action, children }: { title: string; action?: Reac
 
 function InfoRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 border-b py-2 text-sm last:border-b-0">
+    <div className="flex items-baseline justify-between gap-3 border-b py-1.5 text-sm last:border-b-0">
       <span className="text-muted-foreground">{label}</span>
       <span className="text-right font-medium">{value}</span>
     </div>
@@ -236,7 +236,7 @@ function CustodieCard({ vehicle, checklist }: { vehicle: FisaVehicle; checklist:
 
 function TaskLine({ task }: { task: FisaTask }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b py-2 text-sm last:border-b-0">
+    <div className="flex flex-wrap items-center gap-2 border-b py-1.5 text-sm last:border-b-0">
       <span className="font-medium">{task.action || task.type}</span>
       <span className="text-xs text-muted-foreground">
         {task.assignee}{task.due_at ? ` · ${fmtDate(task.due_at)}` : ''}
@@ -251,7 +251,7 @@ function ActivitatiCard({ tasks }: { tasks: FisaTask[] }) {
   return (
     <SectionCard title="Activități">
       {open.length === 0
-        ? <p className="py-2 text-sm text-muted-foreground">Fără activități.</p>
+        ? <p className="py-1.5 text-sm text-muted-foreground">Fără activități.</p>
         : open.map((t) => <TaskLine key={t.id} task={t} />)}
     </SectionCard>
   )
@@ -262,7 +262,7 @@ function ProgramariCard({ tasks }: { tasks: FisaTask[] }) {
   return (
     <SectionCard title="Programări">
       {planned.length === 0
-        ? <p className="py-2 text-sm text-muted-foreground">Fără programări.</p>
+        ? <p className="py-1.5 text-sm text-muted-foreground">Fără programări.</p>
         : planned.map((t) => <TaskLine key={t.id} task={t} />)}
     </SectionCard>
   )
@@ -282,9 +282,9 @@ function CosturiCard({ costs, carparkCount, canWrite, vehicleId, onChanged }: {
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> Adaugă cost</Button>
     )}>
       {costs.length === 0
-        ? <p className="py-2 text-sm text-muted-foreground">Fără costuri de logistică.</p>
+        ? <p className="py-1.5 text-sm text-muted-foreground">Fără costuri de logistică.</p>
         : costs.map((c) => (
-          <div key={c.id} className="flex items-center gap-2 border-b py-2 text-sm last:border-b-0">
+          <div key={c.id} className="flex items-center gap-2 border-b py-1.5 text-sm last:border-b-0">
             <span className="font-medium">{c.description || c.cost_type}</span>
             <Badge variant="outline">{c.cost_type}</Badge>
             <span className="ml-auto tabular-nums">{c.amount ?? 0} {c.currency || ''}</span>
@@ -376,9 +376,9 @@ function DocumenteCard({ documents, carparkCount, canWrite, vehicleId, onChanged
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> Încarcă document</Button>
     )}>
       {documents.length === 0
-        ? <p className="py-2 text-sm text-muted-foreground">Fără documente de logistică.</p>
+        ? <p className="py-1.5 text-sm text-muted-foreground">Fără documente de logistică.</p>
         : documents.map((d) => (
-          <div key={d.id} className="flex items-center gap-2 border-b py-2 text-sm last:border-b-0">
+          <div key={d.id} className="flex items-center gap-2 border-b py-1.5 text-sm last:border-b-0">
             {safeHref(d.file_url)
               ? <a href={safeHref(d.file_url)!} target="_blank" rel="noopener noreferrer"
                   className="flex items-center gap-1 font-medium text-primary hover:underline">
@@ -464,15 +464,15 @@ function PregatireTab({ checklist, tasks }: { checklist: { destinatie: string; i
   const prep = tasks.filter((t) => ['Recepție', 'Documente', 'Pregătire'].includes(t.type))
   const items = (checklist?.items ?? []).map((i) => (typeof i === 'string' ? i : JSON.stringify(i)))
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid gap-3 lg:grid-cols-2">
       <SectionCard title={`Checklist${checklist?.destinatie ? ` · ${checklist.destinatie}` : ''}`}>
         {items.length === 0
-          ? <p className="py-2 text-sm text-muted-foreground">Fără checklist pentru această destinație.</p>
+          ? <p className="py-1.5 text-sm text-muted-foreground">Fără checklist pentru această destinație.</p>
           : <ul className="list-disc space-y-1 pl-5 text-sm">{items.map((it, i) => <li key={i}>{it}</li>)}</ul>}
       </SectionCard>
       <SectionCard title="Task-uri de pregătire">
         {prep.length === 0
-          ? <p className="py-2 text-sm text-muted-foreground">Fără task-uri.</p>
+          ? <p className="py-1.5 text-sm text-muted-foreground">Fără task-uri.</p>
           : prep.map((t) => <TaskLine key={t.id} task={t} />)}
       </SectionCard>
     </div>
@@ -488,7 +488,7 @@ function IngrijireTab({ care, canWrite, vehicleId, onChanged }: {
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Wrench className="h-4 w-4" /> Adaugă îngrijire</Button>
     )}>
       {care.length === 0
-        ? <p className="py-2 text-sm text-muted-foreground">Fără activități de îngrijire.</p>
+        ? <p className="py-1.5 text-sm text-muted-foreground">Fără activități de îngrijire.</p>
         : care.map((t) => <TaskLine key={t.id} task={t} />)}
       {open && <AddCareDialog vehicleId={vehicleId} onClose={() => setOpen(false)} onDone={onChanged} />}
     </SectionCard>
@@ -575,12 +575,12 @@ function PozeDauneTab({ photos, damages, canWrite, vehicleId, onChanged }: {
     onError: (e) => toast.error(extractErrorMessage(e)),
   })
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid gap-3 lg:grid-cols-2">
       <SectionCard title="Poze" action={canWrite && (
         <Button size="sm" variant="outline" onClick={() => setPhotoOpen(true)}><Plus className="h-4 w-4" /> Adaugă poză</Button>
       )}>
         {photos.length === 0
-          ? <p className="py-2 text-sm text-muted-foreground">Fără poze.</p>
+          ? <p className="py-1.5 text-sm text-muted-foreground">Fără poze.</p>
           : (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               {photos.map((p) => {
@@ -610,9 +610,9 @@ function PozeDauneTab({ photos, damages, canWrite, vehicleId, onChanged }: {
         <Button size="sm" variant="outline" onClick={() => setDamageOpen(true)}><Plus className="h-4 w-4" /> Adaugă daună</Button>
       )}>
         {damages.length === 0
-          ? <p className="py-2 text-sm text-muted-foreground">Fără daune înregistrate.</p>
+          ? <p className="py-1.5 text-sm text-muted-foreground">Fără daune înregistrate.</p>
           : damages.map((d) => (
-            <div key={d.id} className="flex flex-wrap items-center gap-2 border-b py-2 text-sm last:border-b-0">
+            <div key={d.id} className="flex flex-wrap items-center gap-2 border-b py-1.5 text-sm last:border-b-0">
               <TriangleAlert className="h-4 w-4 shrink-0 text-amber-500" />
               <span className="font-medium">{d.zone || 'Daună'}</span>
               {d.description && <span className="text-muted-foreground">{d.description}</span>}
@@ -728,7 +728,7 @@ function IstoricTab({ history }: { history: FisaHistoryRow[] }) {
       {history.map((row) => {
         const diff = formatHistoryDiff(row.old_value, row.new_value)
         return (
-          <div key={row.id} className="flex flex-wrap items-baseline gap-x-2 px-4 py-2 text-sm">
+          <div key={row.id} className="flex flex-wrap items-baseline gap-x-2 px-4 py-1.5 text-sm">
             <span className="font-medium">{historyEventLabel(row.event_type)}</span>
             {diff && <span className="text-muted-foreground">{diff}</span>}
             {row.actor && <span className="text-muted-foreground/70">· {row.actor}</span>}
