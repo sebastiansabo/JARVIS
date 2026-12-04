@@ -146,6 +146,19 @@ class LogisticsVehicleRepository(BaseRepository):
             'WHERE id = %s AND company_id = %s',
             (Json(sorted(labels)), vehicle_id, company_id), returning=False)
 
+    def get_vehicle_by_vin(self, vin: str, company_id: int) -> Optional[Dict[str, Any]]:
+        """The vehicle for a VIN within a company (the yard reception lookup,
+        Task 3) — always company-scoped so a VIN is never resolved across
+        tenants. vin has no UNIQUE constraint, so a tie resolves to the lowest
+        id for determinism. Returns None if no match."""
+        if not vin:
+            return None
+        return self.query_one(
+            'SELECT * FROM logistics_vehicles WHERE vin = %s AND company_id = %s '
+            'ORDER BY id ASC LIMIT 1',
+            (vin, company_id),
+        )
+
     def create_vehicle(self, data: Dict[str, Any], cursor=None) -> Dict[str, Any]:
         """Insert a new vehicle. Returns the created record.
 

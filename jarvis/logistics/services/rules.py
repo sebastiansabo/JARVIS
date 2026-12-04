@@ -18,6 +18,7 @@ into RuleContext.
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
+from logistics.repositories.dispo_stock_repository import DispoStockRepository
 from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.task_repository import TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
@@ -34,6 +35,15 @@ _INTAKE_ACTOR = 'intake:jarvis-alpha'
 # import_centralizator.py's "no real order number yet" placeholder for a
 # missing model -- backfill treats it the same as NULL.
 _MODEL_PLACEHOLDER = '—'
+
+# Flux 01: sales/stock identity carried on the feed payload (D5) — stored on
+# the vehicle at create AND backfilled (missing->fill) on a later push.
+_FEED_IDENTITY_FIELDS = ('tip_stoc', 'sales_user_id', 'sales_advisor_name', 'client_name')
+# VIN-association state + the unmatched-reception placeholder order_ref prefix.
+_ASSOCIATION_ASOCIAT = 'Asociat'
+_ASSOCIATION_CLARIFICARE = 'În clarificare'
+_VIN_PLACEHOLDER_PREFIX = 'VIN:'
+_RESULT_IGNORED = 'ignored'
 
 
 @dataclass
@@ -128,6 +138,11 @@ def _create_vehicle_with_reception_task(ctx: RuleContext) -> Dict[str, Any]:
         'company_id': ctx.company_id,
         'last_event_ts': ctx.event_ts,
     }
+    # Flux 01 (D5): carry the sales advisor / stock type / client straight
+    # from the feed when present.
+    for field in _FEED_IDENTITY_FIELDS:
+        if ctx.payload.get(field) is not None:
+            vehicle_data[field] = ctx.payload[field]
 
     def _work(cursor):
         vehicle = ctx.vehicle_repo.create_vehicle(vehicle_data, cursor=cursor)
@@ -154,13 +169,19 @@ def _create_vehicle_with_reception_task(ctx: RuleContext) -> Dict[str, Any]:
 
 def _is_vin_fallback_order_ref(vehicle: Dict[str, Any]) -> bool:
     """True when `vehicle['order_ref']` is a VIN-fallback placeholder — the
-    vehicle was seeded with no real order number, so order_ref was set equal
-    to vin instead of a real "AW-####" number (see
-    import_centralizator.py's `order = vin if vin else ...` seed
-    convention). The real order number arriving later via jarvis-alpha is
-    allowed to backfill it; a vehicle with a genuine order_ref never is."""
+    vehicle was seeded with no real order number, so order_ref was set to a
+    VIN-derived placeholder instead of a real "AW-####" number. Two forms:
+      - `order_ref == vin` (import_centralizator.py's `order = vin if vin
+        else ...` seed convention); and
+      - `order_ref == 'VIN:<vin>'` (Flux 01's unmatched/"în clarificare"
+        reception — routes/reception.py).
+    The real order number arriving later via jarvis-alpha is allowed to
+    backfill either; a vehicle with a genuine order_ref never is."""
     vin = vehicle.get('vin')
-    return bool(vin) and vehicle.get('order_ref') == vin
+    if not vin:
+        return False
+    order_ref = vehicle.get('order_ref')
+    return order_ref == vin or order_ref == f'{_VIN_PLACEHOLDER_PREFIX}{vin}'
 
 
 def _compute_backfill_patch(ctx: RuleContext, existing: Dict[str, Any]) -> Dict[str, Any]:
@@ -185,7 +206,8 @@ def _compute_backfill_patch(ctx: RuleContext, existing: Dict[str, Any]) -> Dict[
     # real backfill.
     if (_is_vin_fallback_order_ref(existing)
             and ctx.order_ref != existing.get('order_ref')
-            and ctx.order_ref != event_vin):
+            and ctx.order_ref != event_vin
+            and ctx.order_ref != f'{_VIN_PLACEHOLDER_PREFIX}{event_vin}'):
         patch['order_ref'] = ctx.order_ref
 
     if not existing.get('vin') and event_vin:
@@ -198,6 +220,20 @@ def _compute_backfill_patch(ctx: RuleContext, existing: Dict[str, Any]) -> Dict[
     plate = payload.get('plate')
     if plate and not existing.get('plate'):
         patch['plate'] = plate
+
+    # Flux 01: a Transport event that matches an unmatched ("în clarificare")
+    # reception resolves it — flip the VIN association to Asociat (R2). The
+    # guard is "was in clarificare", so this never re-flips an already-
+    # associated row.
+    if existing.get('association_status') == _ASSOCIATION_CLARIFICARE:
+        patch['association_status'] = _ASSOCIATION_ASOCIAT
+
+    # Flux 01 (D5): backfill sales/stock identity the feed now carries,
+    # whenever the existing row is still missing it.
+    for field in _FEED_IDENTITY_FIELDS:
+        value = payload.get(field)
+        if value is not None and not existing.get(field):
+            patch[field] = value
 
     return patch
 
@@ -295,9 +331,43 @@ def handle_transport_in_derulare(ctx: RuleContext) -> Dict[str, Any]:
         ctx.order_ref, ctx.payload.get('vin'), ctx.company_id,
     )
     if existing is None:
-        return _create_vehicle_with_reception_task(ctx)
+        outcome = _create_vehicle_with_reception_task(ctx)
+    else:
+        outcome = _backfill_existing_vehicle(ctx, existing)
 
-    return _backfill_existing_vehicle(ctx, existing)
+    # The car is on its way now, so it's no longer just Curtici stock — drop
+    # any mirror row the yard VIN lookup kept for it (R2, Task 3).
+    vin = ctx.payload.get('vin')
+    if vin:
+        DispoStockRepository().delete_by_vin(ctx.company_id, vin)
+
+    return outcome
+
+
+def handle_stoc_curtici(ctx: RuleContext) -> Dict[str, Any]:
+    """`Stoc Curtici` — a Dispo row still shown in the Curtici stock. It is NOT
+    a car entering the yard yet: no vehicle and no task are created. We only
+    mirror the minimum the yard VIN lookup needs to pre-fill an unmatched
+    reception (R2), keyed on (company, vin). Skipped (ignored) when there's no
+    vin, or when a real vehicle already exists for the vin (the lookup
+    prioritises the vehicle, and a later Transport event drops the mirror
+    anyway)."""
+    vin = ctx.payload.get('vin')
+    if not vin:
+        return {'result': _RESULT_IGNORED}
+
+    if ctx.vehicle_repo.get_vehicle_by_vin(vin, ctx.company_id) is not None:
+        return {'result': _RESULT_IGNORED, 'vin': vin}
+
+    DispoStockRepository().upsert({
+        'company_id': ctx.company_id,
+        'vin': vin,
+        'order_ref': ctx.order_ref,
+        'model': ctx.payload.get('model'),
+        'dispo_status': ctx.payload.get('status'),
+        'sales_advisor_name': ctx.payload.get('sales_advisor_name'),
+    })
+    return {'result': 'updated', 'vin': vin}
 
 
 def handle_eta_actualizat(ctx: RuleContext) -> Dict[str, Any]:
@@ -381,6 +451,7 @@ def handle_eta_actualizat(ctx: RuleContext) -> Dict[str, Any]:
 RULES: Dict[str, RuleHandler] = {
     'Transport in derulare': handle_transport_in_derulare,
     'ETA actualizat': handle_eta_actualizat,
+    'Stoc Curtici': handle_stoc_curtici,
 }
 
 

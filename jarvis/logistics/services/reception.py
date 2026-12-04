@@ -10,18 +10,29 @@ moves.py; this module is imported lazily from there (inside the reception
 branch), so the top-level import below never forms a cycle: by the time a
 reception is confirmed, moves has fully initialised.
 """
-from typing import Any, Dict
+from typing import Any, Dict, Optional, Tuple
 
 from logistics.repositories.damage_repository import DAMAGE_SOURCE_CMR, DamageRepository
 from logistics.repositories.document_repository import LogisticsDocumentRepository
+from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.photo_repository import PhotoRepository
+from logistics.repositories.task_repository import TaskRepository
+from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 from logistics.services.moves import MoveError, _is_positive_int
+from logistics.services.rules import (
+    _ASSOCIATION_CLARIFICARE,
+    _ETAPA_IN_TRANZIT,
+    _RECEPTIE_ACTION,
+    _RECEPTIE_TASK_TYPE,
+    _VIN_PLACEHOLDER_PREFIX,
+)
 
 CMR_DOCUMENT_TYPE = 'cmr'
 CONDITION_WITH_DAMAGE = 'Cu daună'
 # A CMR damage needs an overview + a detail photo before the car may be
 # received 'Cu daună' (R5).
 MIN_CMR_DAMAGE_PHOTOS = 2
+_HISTORY_RECEPTION_UNMATCHED = 'reception_unmatched'
 
 
 def validate_cmr(reception: Dict[str, Any], task: Dict[str, Any]) -> int:
@@ -85,3 +96,52 @@ def validate_damage(reception: Dict[str, Any], task: Dict[str, Any]) -> bool:
     if not any(count >= MIN_CMR_DAMAGE_PHOTOS for count in photo_counts.values()):
         raise MoveError('reception_damage_incomplete')
     return True
+
+
+def create_unmatched_reception(vin: str, cmr_document: Optional[str], note: Optional[str],
+                               company_id: int, actor: str) -> Tuple[Dict[str, Any], Dict[str, Any], bool]:
+    """Receive a car whose VIN is not (yet) in the Dispo feed (R2). Creates a
+    vehicle under the placeholder order_ref 'VIN:<vin>' with
+    association_status 'În clarificare', plus an open Recepție task, and a
+    `reception_unmatched` history row — all in one transaction. A later feed
+    event for the same VIN resolves this row (rules.handle_transport_in_
+    derulare flips it to 'Asociat' and replaces the placeholder order_ref),
+    never a second vehicle.
+
+    Idempotent: if a vehicle already exists for this VIN in the company, that
+    vehicle (and its open Recepție task) is returned unchanged. Returns
+    (vehicle, task, created)."""
+    vehicle_repo = LogisticsVehicleRepository()
+    task_repo = TaskRepository()
+    history_repo = HistoryRepository()
+
+    existing = vehicle_repo.get_vehicle_by_vin(vin, company_id)
+    if existing is not None:
+        return existing, task_repo.get_open_reception_task(existing['id']), False
+
+    vehicle_data = {
+        'order_ref': f'{_VIN_PLACEHOLDER_PREFIX}{vin}',
+        'vin': vin,
+        'etapa_parc': _ETAPA_IN_TRANZIT,
+        'association_status': _ASSOCIATION_CLARIFICARE,
+        'company_id': company_id,
+    }
+
+    def _work(cursor):
+        vehicle = vehicle_repo.create_vehicle(vehicle_data, cursor=cursor)
+        task = task_repo.create_task({
+            'vehicle_id': vehicle['id'],
+            'action': _RECEPTIE_ACTION,
+            'type': _RECEPTIE_TASK_TYPE,
+            'company_id': company_id,
+        }, cursor=cursor)
+        history_repo.record_history(
+            vehicle['id'], _HISTORY_RECEPTION_UNMATCHED, None,
+            {'vin': vin, 'cmr_document': cmr_document, 'note': note,
+             'association_status': _ASSOCIATION_CLARIFICARE},
+            actor=actor, company_id=company_id, cursor=cursor,
+        )
+        return vehicle, task
+
+    vehicle, task = vehicle_repo.execute_many(_work)
+    return vehicle, task, True

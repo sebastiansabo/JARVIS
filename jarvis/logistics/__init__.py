@@ -30,3 +30,4 @@ from .routes import costs  # noqa: F401, E402
 from .routes import documents  # noqa: F401, E402
 from .routes import photos  # noqa: F401, E402
 from .routes import damages  # noqa: F401, E402
+from .routes import reception  # noqa: F401, E402
