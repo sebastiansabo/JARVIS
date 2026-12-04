@@ -63,7 +63,7 @@ def _client(app, monkeypatch, can_access_logistics=True):
 
 def _firm_with_accessories(order_ref, names):
     v = _vehicle_repo.create_vehicle({'order_ref': order_ref, 'company_id': TEST_COMPANY_ID,
-                                      'etapa_parc': 'În pregătire'})
+                                      'etapa_parc': 'În pregătire', 'destinatie': 'Intern'})
     delivery_service.create_delivery_request(
         vehicle_id=v['id'], delivery_date=date.today() + timedelta(days=5),
         sales_user_id=None, requested_by=1, accessories=names, actor='Sales')
@@ -72,7 +72,7 @@ def _firm_with_accessories(order_ref, names):
 
 def test_add_accessories_creates_rows(app, monkeypatch, logistics_cleanup):
     v = _vehicle_repo.create_vehicle({'order_ref': 'AW-ACC-01', 'company_id': TEST_COMPANY_ID,
-                                      'etapa_parc': 'În pregătire'})
+                                      'etapa_parc': 'În pregătire', 'destinatie': 'Intern'})
     delivery_service.create_delivery_request(
         vehicle_id=v['id'], delivery_date=date.today() + timedelta(days=5),
         sales_user_id=None, requested_by=1, accessories=[], actor='Sales')

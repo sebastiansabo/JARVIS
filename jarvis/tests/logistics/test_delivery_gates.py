@@ -53,7 +53,7 @@ def app():
 
 def _firm(order_ref, sales_user_id=None):
     v = _vehicle_repo.create_vehicle({'order_ref': order_ref, 'company_id': TEST_COMPANY_ID,
-                                      'etapa_parc': 'În pregătire'})
+                                      'etapa_parc': 'În pregătire', 'destinatie': 'Intern'})
     delivery_service.create_delivery_request(
         vehicle_id=v['id'], delivery_date=date.today() + timedelta(days=5),
         sales_user_id=sales_user_id, requested_by=1, accessories=[], actor='Sales')

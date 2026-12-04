@@ -69,7 +69,7 @@ def _client(app, monkeypatch, **flags):
 
 def _received_vehicle(order_ref):
     return _vehicle_repo.create_vehicle({'order_ref': order_ref, 'company_id': TEST_COMPANY_ID,
-                                         'etapa_parc': 'În pregătire'})
+                                         'etapa_parc': 'În pregătire', 'destinatie': 'Intern'})
 
 
 def test_same_day_request_warns_but_is_accepted(app, monkeypatch, logistics_cleanup):

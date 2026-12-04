@@ -22,3 +22,4 @@ BLOCKER_COSMETICA = 'cosmetica'           # cosmetics not complete
 BLOCKER_NUMERE = 'numere'                 # plates/warranty/documents missing
 BLOCKER_ACCESORIU = 'accesoriu'           # an ordered accessory not in the car
 BLOCKER_FARA_SOLICITARE = 'fara_solicitare'  # no delivery request yet
+BLOCKER_FLUX_NEDEFINIT = 'flux_nedefinit'  # the car's destination has no flow registry entry

@@ -89,7 +89,7 @@ def _ready_vehicle(order_ref):
     """A vehicle with every blocker closed: firm request, prep steps Finalizat,
     its one accessory in the car, no open repair."""
     v = _vehicle_repo.create_vehicle({'order_ref': order_ref, 'company_id': TEST_COMPANY_ID,
-                                      'etapa_parc': 'În pregătire'})
+                                      'etapa_parc': 'În pregătire', 'destinatie': 'Intern'})
     delivery_service.create_delivery_request(
         vehicle_id=v['id'], delivery_date=date.today() + timedelta(days=5),
         sales_user_id=None, requested_by=1, accessories=['Covorașe'], actor='Sales')
@@ -104,7 +104,7 @@ def _ready_vehicle(order_ref):
 def test_ready_rejected_with_blocker_list(app, monkeypatch, bay, logistics_cleanup):
     GroupRepository().replace_members(TEST_COMPANY_ID, 'Logistică', [70])
     v = _vehicle_repo.create_vehicle({'order_ref': 'AW-MR-01', 'company_id': TEST_COMPANY_ID,
-                                      'etapa_parc': 'În pregătire'})  # no request
+                                      'etapa_parc': 'În pregătire', 'destinatie': 'Intern'})  # no request
     client = _client(app, monkeypatch)
     r = client.post(f'/api/logistics/vehicles/{v["id"]}/ready', json={'position_id': bay['id']})
     assert r.status_code == 400

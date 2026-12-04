@@ -29,8 +29,9 @@ _damage_repo = DamageRepository()
 _accessory_repo = AccessoryRepository()
 
 
-def _vehicle(order_ref):
-    return _vehicle_repo.create_vehicle({'order_ref': order_ref, 'company_id': TEST_COMPANY_ID})
+def _vehicle(order_ref, destinatie='Intern'):
+    return _vehicle_repo.create_vehicle({'order_ref': order_ref, 'company_id': TEST_COMPANY_ID,
+                                         'destinatie': destinatie})
 
 
 def _request(vehicle_id, **extra):
@@ -73,6 +74,16 @@ def _kinds(vehicle_id):
 
 
 # ── one failing scenario per blocker kind ──────────────────────────────────
+
+def test_blocker_flux_nedefinit(require_real_db, logistics_cleanup):
+    """A car whose destination has no flows.py entry can never be ready — it
+    reports flux_nedefinit, not the Intern prep blockers."""
+    v = _vehicle('AW-RD-FLX', destinatie='Export')  # no FLOWS entry
+    result = readiness.evaluate(v['id'])
+    assert result['ready'] is False
+    assert 'flux_nedefinit' in {b['kind'] for b in result['blockers']}
+    assert 'tehnic' not in {b['kind'] for b in result['blockers']}
+
 
 def test_blocker_fara_solicitare(require_real_db, logistics_cleanup):
     v = _vehicle('AW-RD-01')

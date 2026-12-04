@@ -16,9 +16,10 @@ No SQL here — all DB access through the Task 1/6 repositories.
 """
 from typing import Any, Dict, List, Optional
 
+from logistics import flows
 from logistics.flow_steps import (
-    BLOCKER_ACCESORIU, BLOCKER_COSMETICA, BLOCKER_FARA_SOLICITARE, BLOCKER_NUMERE,
-    BLOCKER_REPARATIE, BLOCKER_TEHNIC, FLOW_COSMETIC, FLOW_PLATES, FLOW_TECH_CHECK,
+    BLOCKER_ACCESORIU, BLOCKER_COSMETICA, BLOCKER_FARA_SOLICITARE, BLOCKER_FLUX_NEDEFINIT,
+    BLOCKER_NUMERE, BLOCKER_REPARATIE, BLOCKER_TEHNIC, FLOW_COSMETIC, FLOW_PLATES, FLOW_TECH_CHECK,
 )
 from logistics.repositories.accessory_repository import AccessoryRepository
 from logistics.repositories.damage_repository import DamageRepository
@@ -47,6 +48,7 @@ _BLOCKER_META = {
     BLOCKER_NUMERE: ('Numerele nu sunt pregătite', 'Logistică'),
     BLOCKER_ACCESORIU: ('Accesoriu nepregătit', 'Logistică'),
     BLOCKER_FARA_SOLICITARE: ('Nu există o solicitare de livrare', 'Vânzări'),
+    BLOCKER_FLUX_NEDEFINIT: ('Flux nedefinit pentru această destinație', 'Logistică'),
 }
 
 
@@ -63,13 +65,24 @@ def evaluate(vehicle_id: int) -> Dict[str, Any]:
     in the car."""
     blockers: List[Dict[str, Any]] = []
 
+    # `reparatie` is implicit for EVERY flow — a CMR repair always blocks.
     if DamageRepository().has_open_cmr_repair(vehicle_id):
         blockers.append(_blocker(BLOCKER_REPARATIE))
 
-    request = DeliveryRequestRepository().get_active(vehicle_id)
-    if request is None:
-        blockers.append(_blocker(BLOCKER_FARA_SOLICITARE))
+    # The car's destination decides the flow (plan §4). No entry → can never be
+    # ready (flux_nedefinit); only the blocker kinds the flow declares are
+    # evaluated — no Flux 01 step list lives here.
+    vehicle = LogisticsVehicleRepository().get_vehicle_by_id(vehicle_id)
+    flow = flows.get_flow(vehicle.get('destinatie') if vehicle else None)
+    if flow is None:
+        blockers.append(_blocker(BLOCKER_FLUX_NEDEFINIT))
         return {'ready': len(blockers) == 0, 'blockers': blockers}
+
+    kinds = flow['blocker_kinds']
+    if BLOCKER_FARA_SOLICITARE in kinds and flow.get('needs_delivery_request'):
+        if DeliveryRequestRepository().get_active(vehicle_id) is None:
+            blockers.append(_blocker(BLOCKER_FARA_SOLICITARE))
+            return {'ready': len(blockers) == 0, 'blockers': blockers}
 
     task_repo = TaskRepository()
     for kind, step in (
@@ -77,11 +90,13 @@ def evaluate(vehicle_id: int) -> Dict[str, Any]:
         (BLOCKER_COSMETICA, FLOW_COSMETIC),
         (BLOCKER_NUMERE, FLOW_PLATES),
     ):
+        if kind not in kinds:
+            continue
         task = task_repo.get_by_flow_step(vehicle_id, step)
         if task is not None and task.get('status') != _FINALIZAT:
             blockers.append(_blocker(kind, eta=task.get('eta'), since=task.get('created_at')))
 
-    if AccessoryRepository().count_not_in_car(vehicle_id) > 0:
+    if BLOCKER_ACCESORIU in kinds and AccessoryRepository().count_not_in_car(vehicle_id) > 0:
         blockers.append(_blocker(BLOCKER_ACCESORIU))
 
     return {'ready': len(blockers) == 0, 'blockers': blockers}
