@@ -185,7 +185,8 @@ class LogisticsVehicleRepository(BaseRepository):
             return self._execute_on_cursor(cursor, sql, tuple(values), returning=True)
         return self.execute(sql, tuple(values), returning=True)
 
-    def update_vehicle(self, vehicle_id: int, patch: Dict[str, Any], cursor=None) -> Optional[Dict[str, Any]]:
+    def update_vehicle(self, vehicle_id: int, patch: Dict[str, Any], cursor=None,
+                       allow_ready_predare: bool = False) -> Optional[Dict[str, Any]]:
         """Update vehicle fields. Returns the updated record (or the
         unchanged current record if patch has no whitelisted fields).
 
@@ -193,7 +194,16 @@ class LogisticsVehicleRepository(BaseRepository):
         execute_many() transaction instead of auto-committing — lets the
         reception-confirm move (moves.py) write the vehicle, task status, and
         history rows atomically.
+
+        `allow_ready_predare` (Task 9, R17): `predare = 'Pregătit de predare'`
+        may ONLY be set through readiness.mark_ready (which re-evaluates every
+        blocker first). Any other writer trying to set it is a bug — reject it
+        here so the ready status can never be forged by a plain update.
         """
+        if patch.get('predare') == 'Pregătit de predare' and not allow_ready_predare:
+            raise ValueError(
+                "predare 'Pregătit de predare' may only be set via readiness.mark_ready"
+            )
         safe_data = {k: v for k, v in patch.items() if k in VEHICLE_FIELDS}
         if not safe_data:
             return self.get_vehicle_by_id(vehicle_id)

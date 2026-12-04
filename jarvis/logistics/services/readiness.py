@@ -124,7 +124,7 @@ def mark_ready(vehicle_id: int, actor: str, position_id: int) -> Dict[str, Any]:
         updated = vehicle_repo.update_vehicle(
             vehicle_id,
             {'predare': _PREDARE_READY, 'location_id': location_id, 'position_id': position_id},
-            cursor=cursor,
+            cursor=cursor, allow_ready_predare=True,
         )
         history_repo.record_history(
             vehicle_id, _HISTORY_READY, {'predare': vehicle.get('predare')},

@@ -214,6 +214,14 @@ def test_sync_predare_leaves_ready_when_clean(require_real_db, logistics_cleanup
     _request(v['id'])
     for step in ('tech_check', 'cosmetic', 'plates'):
         _prep_task(v['id'], step, status='Finalizat')
-    _vehicle_repo.update_vehicle(v['id'], {'predare': 'Pregătit de predare'})
+    # 'Pregătit de predare' is guarded against plain writes (Task 9) — set it
+    # directly in the DB for this sync_predare setup.
+    conn = get_db()
+    try:
+        cur = get_cursor(conn)
+        cur.execute("UPDATE logistics_vehicles SET predare = 'Pregătit de predare' WHERE id = %s", (v['id'],))
+        conn.commit()
+    finally:
+        release_db(conn)
     readiness.sync_predare(v['id'])
     assert _vehicle_repo.get_vehicle_by_id(v['id'])['predare'] == 'Pregătit de predare'

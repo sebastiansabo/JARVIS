@@ -15,6 +15,7 @@ from logistics.repositories.group_repository import GroupRepository
 from logistics.repositories.user_repository import LogisticsUserRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 from logistics.services import delivery as delivery_service
+from logistics.services import readiness
 from logistics.services.moves import MoveError
 from .vehicles import _user_company_id, delivery_surface_required, logistics_required
 
@@ -193,6 +194,37 @@ def add_accessories_route(vehicle_id):
         return jsonify({'error': str(e)}), 400
     except Exception as e:
         logger.error('Add accessories failed (vehicle_id=%s): %s', vehicle_id, e, exc_info=True)
+        return jsonify({'error': 'Internal error'}), 500
+
+
+@logistics_bp.route('/api/logistics/vehicles/<int:vehicle_id>/ready', methods=['POST'])
+@login_required
+@logistics_required
+def mark_ready_route(vehicle_id):
+    """Mark a car `Pregătit de predare` and move it to the delivery area
+    (R17). Logistică group only. Body: {position_id}. 400 with the open blocker
+    list when the car isn't ready."""
+    _, err = _own_vehicle_or_error(vehicle_id)
+    if err:
+        return err
+    if not _group_repo.is_member(getattr(current_user, 'id', None), 'Logistică'):
+        return jsonify({'error': 'Doar grupul Logistică poate marca gata de predare'}), 403
+    body = request.get_json(silent=True) or {}
+    position_id = body.get('position_id')
+    if not isinstance(position_id, int) or isinstance(position_id, bool):
+        return jsonify({'error': 'position_id is required'}), 400
+    try:
+        updated = readiness.mark_ready(vehicle_id, _actor(), position_id)
+        return jsonify({'vehicle': updated}), 200
+    except MoveError as e:
+        resp = {'error': e.code}
+        if e.details:
+            resp.update(e.details)  # the open blocker list for not_ready
+        return jsonify(resp), 400
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        logger.error('Mark ready failed (vehicle_id=%s): %s', vehicle_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500
 
 
