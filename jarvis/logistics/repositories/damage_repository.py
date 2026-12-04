@@ -5,6 +5,9 @@ from core.base_repository import BaseRepository
 
 DAMAGE_FIELDS = {
     'vehicle_id', 'company_id', 'zone', 'description', 'severity', 'photo_url', 'created_by',
+    # Flux 01: CMR-vs-other source, repair lifecycle, importer claim tracking
+    'source', 'repair_status', 'repair_closed_by', 'repair_closed_at',
+    'claim_status', 'claim_sent_at', 'claim_notes',
 }
 
 

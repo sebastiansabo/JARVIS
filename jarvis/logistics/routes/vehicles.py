@@ -121,6 +121,26 @@ def logistics_required(f):
     return decorated
 
 
+def delivery_surface_required(f):
+    """Require EITHER can_access_logistics OR can_request_delivery (D7).
+
+    The Sales delivery surface (request a delivery, change the date, manage
+    the accessories list and documents — Tasks 7/9/11) is reachable by a
+    full logistics user AND by a Sales user holding only the opt-in
+    can_request_delivery grant. can_request_delivery alone never opens the
+    rest of Parc (Kanban, register, task moves) — those stay behind
+    logistics_required."""
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not current_user.is_authenticated:
+            return jsonify({'success': False, 'error': 'Authentication required'}), 401
+        if not (getattr(current_user, 'can_access_logistics', False)
+                or getattr(current_user, 'can_request_delivery', False)):
+            return jsonify({'success': False, 'error': 'Delivery access denied'}), 403
+        return f(*args, **kwargs)
+    return decorated
+
+
 @logistics_bp.route('/api/logistics/vehicles', methods=['GET'])
 @login_required
 @logistics_required

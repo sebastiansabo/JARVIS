@@ -3,7 +3,9 @@ from typing import Any, Dict, List, Optional
 
 from core.base_repository import BaseRepository
 
-PHOTO_FIELDS = {'vehicle_id', 'company_id', 'url', 'caption', 'file_size', 'uploaded_by'}
+PHOTO_FIELDS = {'vehicle_id', 'company_id', 'url', 'caption', 'file_size', 'uploaded_by',
+                # Flux 01: optional link to a damage record (CMR overview/detail photos)
+                'damage_id'}
 
 
 class PhotoRepository(BaseRepository):

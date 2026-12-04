@@ -325,4 +325,163 @@ def create_schema_logistics(conn, cursor):
     cursor.execute('ALTER TABLE roles ADD COLUMN IF NOT EXISTS can_access_logistics BOOLEAN DEFAULT FALSE')
     cursor.execute('UPDATE roles SET can_access_logistics = can_access_carpark')
 
+    # ════════════════════════════════════════════════════════════════════
+    # Flux 01 — Mașină nouă / Client direct (reception → damage lifecycle →
+    # delivery preparation). See docs/superpowers/plans/2026-12-04-jarvis-
+    # parc-flux-01-masina-noua-client-direct.md. All additive and idempotent
+    # (ADD COLUMN / CREATE TABLE IF NOT EXISTS) — never drops or renames.
+    # ════════════════════════════════════════════════════════════════════
+
+    # ── logistics_vehicles: sales advisor (from the Dispo feed), stock type,
+    # client, VIN-association state, signed CMR document, inspection checklist
+    # completion (one entry per template item, each ticked). ──
+    cursor.execute('ALTER TABLE logistics_vehicles ADD COLUMN IF NOT EXISTS sales_user_id INTEGER')
+    cursor.execute('ALTER TABLE logistics_vehicles ADD COLUMN IF NOT EXISTS sales_advisor_name VARCHAR(200)')
+    cursor.execute('ALTER TABLE logistics_vehicles ADD COLUMN IF NOT EXISTS tip_stoc VARCHAR(30)')
+    cursor.execute('ALTER TABLE logistics_vehicles ADD COLUMN IF NOT EXISTS client_name VARCHAR(200)')
+    # association_status: 'Asociat' (matched to a Dispo order) or 'În
+    # clarificare' (received on VIN+CMR before Dispo confirmed the position).
+    cursor.execute(
+        "ALTER TABLE logistics_vehicles ADD COLUMN IF NOT EXISTS "
+        "association_status VARCHAR(20) NOT NULL DEFAULT 'Asociat'"
+    )
+    cursor.execute('ALTER TABLE logistics_vehicles ADD COLUMN IF NOT EXISTS received_cmr_document_id INTEGER')
+    cursor.execute(
+        "ALTER TABLE logistics_vehicles ADD COLUMN IF NOT EXISTS "
+        "reception_checklist JSONB NOT NULL DEFAULT '[]'"
+    )
+
+    # ── logistics_tasks: flow-step identity + dependency (for the delivery
+    # preparation step gate) + per-task ETA (missing-car follow-up, tech-check
+    # re-verification). flow_step indexed (readiness/dependency lookups). ──
+    cursor.execute('ALTER TABLE logistics_tasks ADD COLUMN IF NOT EXISTS flow_step VARCHAR(40)')
+    cursor.execute('ALTER TABLE logistics_tasks ADD COLUMN IF NOT EXISTS depends_on_step VARCHAR(40)')
+    cursor.execute('ALTER TABLE logistics_tasks ADD COLUMN IF NOT EXISTS eta TIMESTAMP')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_ltask_flow_step ON logistics_tasks(flow_step)')
+
+    # ── logistics_vehicle_damages: CMR-vs-other source, repair lifecycle, and
+    # importer claim tracking. source default 'Altă daună' so existing Fișă
+    # damage rows stay non-CMR. ──
+    cursor.execute(
+        "ALTER TABLE logistics_vehicle_damages ADD COLUMN IF NOT EXISTS "
+        "source VARCHAR(20) NOT NULL DEFAULT 'Altă daună'"
+    )
+    cursor.execute('ALTER TABLE logistics_vehicle_damages ADD COLUMN IF NOT EXISTS repair_status VARCHAR(20)')
+    cursor.execute('ALTER TABLE logistics_vehicle_damages ADD COLUMN IF NOT EXISTS repair_closed_by INTEGER')
+    cursor.execute('ALTER TABLE logistics_vehicle_damages ADD COLUMN IF NOT EXISTS repair_closed_at TIMESTAMP')
+    cursor.execute('ALTER TABLE logistics_vehicle_damages ADD COLUMN IF NOT EXISTS claim_status VARCHAR(30)')
+    cursor.execute('ALTER TABLE logistics_vehicle_damages ADD COLUMN IF NOT EXISTS claim_sent_at TIMESTAMP')
+    cursor.execute('ALTER TABLE logistics_vehicle_damages ADD COLUMN IF NOT EXISTS claim_notes TEXT')
+
+    # ── logistics_vehicle_photos: optional link to a damage record (overview +
+    # detail photos for a CMR damage). ON DELETE SET NULL — deleting a damage
+    # keeps the photos in the gallery, just unlinked. ──
+    cursor.execute(
+        'ALTER TABLE logistics_vehicle_photos ADD COLUMN IF NOT EXISTS '
+        'damage_id INTEGER REFERENCES logistics_vehicle_damages(id) ON DELETE SET NULL'
+    )
+
+    # ── roles.can_request_delivery: the Sales delivery-surface permission
+    # (D7). Off by default. NO auto-sync from any other flag — unlike
+    # can_access_logistics above, this is an independent, opt-in grant. ──
+    cursor.execute('ALTER TABLE roles ADD COLUMN IF NOT EXISTS can_request_delivery BOOLEAN DEFAULT FALSE')
+
+    # ── logistics_group_members: the four role-groups (Dispo, Logistică,
+    # Vânzări, Service) that drive notifications and who may close which step
+    # (D6). JARVIS has roles but no user-group table, so Parc owns this one.
+    # Unique per (company, group, user). ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_group_members (
+            id SERIAL PRIMARY KEY,
+            company_id INTEGER,
+            group_name VARCHAR(20) NOT NULL,
+            user_id INTEGER NOT NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (company_id, group_name, user_id)
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_lgm_company_group ON logistics_group_members(company_id, group_name)')
+
+    # ── logistics_dispo_stock: mirror of Dispo rows still shown in the Curtici
+    # stock, used ONLY for the yard VIN lookup (Task 3). Not a vehicle, not a
+    # task — just enough to pre-fill an unmatched reception. Unique per
+    # (company, vin). ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_dispo_stock (
+            id SERIAL PRIMARY KEY,
+            company_id INTEGER,
+            vin VARCHAR(17) NOT NULL,
+            order_ref VARCHAR(50),
+            model VARCHAR(200),
+            dispo_status VARCHAR(50),
+            sales_advisor_name VARCHAR(200),
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (company_id, vin)
+        )
+    ''')
+
+    # ── logistics_delivery_requests: Sales' request to prepare a car for
+    # handover (Task 7). One active request per vehicle. short_notice flags a
+    # sub-2-day request (warning only). provisional = stored but no prep tasks
+    # yet (an open repair blocks). plates date is read from warranty_start_date
+    # (no separate plates date — Task 8). ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_delivery_requests (
+            id SERIAL PRIMARY KEY,
+            vehicle_id INTEGER NOT NULL REFERENCES logistics_vehicles(id) ON DELETE CASCADE,
+            company_id INTEGER,
+            requested_by INTEGER,
+            sales_user_id INTEGER,
+            delivery_date DATE,
+            short_notice BOOLEAN NOT NULL DEFAULT FALSE,
+            provisional BOOLEAN NOT NULL DEFAULT FALSE,
+            status VARCHAR(20) NOT NULL DEFAULT 'Solicitată',
+            warranty_start_date DATE,
+            plates_status VARCHAR(20),
+            fiscal_cert_document_id INTEGER,
+            insurance_document_id INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_ldr_vehicle ON logistics_delivery_requests(vehicle_id)')
+
+    # ── logistics_delivery_accessories: the ordered-accessories list Sales
+    # sends; Logistics checks each in the car (Task 8). status one of
+    # Comandat / Accesoriu nepregătit / În mașină. ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_delivery_accessories (
+            id SERIAL PRIMARY KEY,
+            request_id INTEGER REFERENCES logistics_delivery_requests(id) ON DELETE CASCADE,
+            vehicle_id INTEGER NOT NULL REFERENCES logistics_vehicles(id) ON DELETE CASCADE,
+            company_id INTEGER,
+            name VARCHAR(200) NOT NULL,
+            status VARCHAR(30) NOT NULL DEFAULT 'Comandat',
+            eta TIMESTAMP,
+            checked_by INTEGER,
+            checked_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_lda_vehicle ON logistics_delivery_accessories(vehicle_id)')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_lda_request ON logistics_delivery_accessories(request_id)')
+
+    # ── logistics_outbound_events: facts Parc exposes for jarvis-alpha to pull
+    # (Task 5) — e.g. 'Livrat dealer' after reception. jarvis-alpha is the only
+    # writer of the Dispo table; it polls this and acks (delivered_at set on
+    # ack). ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_outbound_events (
+            id SERIAL PRIMARY KEY,
+            order_ref VARCHAR(50),
+            vin VARCHAR(17),
+            code VARCHAR(50) NOT NULL,
+            payload JSONB NOT NULL DEFAULT '{}',
+            company_id INTEGER,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            delivered_at TIMESTAMP
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_loe_company_id ON logistics_outbound_events(company_id, id)')
+
     conn.commit()

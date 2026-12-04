@@ -72,3 +72,93 @@ def test_duplicate_order_ref_raises_unique_violation(require_real_db, logistics_
 
     with pytest.raises(Exception):  # psycopg2.errors.UniqueViolation
         vehicle_repo.create_vehicle({'order_ref': order_ref, 'company_id': TEST_COMPANY_ID})
+
+
+# ── Flux 01 (Task 1): schema additions ──────────────────────────────────────
+# The reception/damage-lifecycle/delivery flow needs new columns on the
+# existing tables and five new tables. These are created by
+# create_schema_logistics() (run once by conftest at collection time), so the
+# assertions below pass only once schema_logistics.py carries them.
+
+from database import get_db, get_cursor, release_db  # noqa: E402
+
+_FLUX01_COLUMNS = {
+    'logistics_vehicles': [
+        'sales_user_id', 'sales_advisor_name', 'tip_stoc', 'client_name',
+        'association_status', 'received_cmr_document_id', 'reception_checklist',
+    ],
+    'logistics_tasks': ['flow_step', 'depends_on_step', 'eta'],
+    'logistics_vehicle_damages': [
+        'source', 'repair_status', 'repair_closed_by', 'repair_closed_at',
+        'claim_status', 'claim_sent_at', 'claim_notes',
+    ],
+    'logistics_vehicle_photos': ['damage_id'],
+    'roles': ['can_request_delivery'],
+}
+
+_FLUX01_TABLES = [
+    'logistics_group_members', 'logistics_dispo_stock',
+    'logistics_delivery_requests', 'logistics_delivery_accessories',
+    'logistics_outbound_events',
+]
+
+
+def _columns(cur, table):
+    cur.execute(
+        'SELECT column_name FROM information_schema.columns WHERE table_name = %s',
+        (table,),
+    )
+    return {r['column_name'] for r in cur.fetchall()}
+
+
+def test_flux01_columns_exist(require_real_db):
+    conn = get_db()
+    try:
+        cur = get_cursor(conn)
+        for table, cols in _FLUX01_COLUMNS.items():
+            present = _columns(cur, table)
+            missing = [c for c in cols if c not in present]
+            assert not missing, f'{table} is missing columns: {missing}'
+    finally:
+        release_db(conn)
+
+
+def test_flux01_tables_exist(require_real_db):
+    conn = get_db()
+    try:
+        cur = get_cursor(conn)
+        for table in _FLUX01_TABLES:
+            cur.execute('SELECT to_regclass(%s) AS reg', (table,))
+            assert cur.fetchone()['reg'] is not None, f'table {table} does not exist'
+    finally:
+        release_db(conn)
+
+
+def test_flux01_association_status_default_and_not_null(require_real_db, logistics_cleanup):
+    """association_status defaults to 'Asociat' and is NOT NULL — a vehicle
+    created without it still comes back 'Asociat'."""
+    vehicle_repo = LogisticsVehicleRepository()
+    created = vehicle_repo.create_vehicle({'order_ref': 'AW-TEST-ASSOC', 'company_id': TEST_COMPANY_ID})
+    assert created['association_status'] == 'Asociat'
+
+
+def test_flux01_reception_checklist_defaults_empty_list(require_real_db, logistics_cleanup):
+    vehicle_repo = LogisticsVehicleRepository()
+    created = vehicle_repo.create_vehicle({'order_ref': 'AW-TEST-CHK', 'company_id': TEST_COMPANY_ID})
+    assert created['reception_checklist'] == []
+
+
+def test_flux01_schema_is_idempotent(require_real_db):
+    """Re-running create_schema_logistics() is a no-op — no error, columns and
+    tables still present afterward (ADD COLUMN/CREATE TABLE IF NOT EXISTS)."""
+    from migrations.domains.schema_logistics import create_schema_logistics
+
+    conn = get_db()
+    try:
+        cur = get_cursor(conn)
+        create_schema_logistics(conn, cur)  # second run — must not raise
+        create_schema_logistics(conn, cur)  # third run — still fine
+        present = _columns(cur, 'logistics_tasks')
+        assert 'flow_step' in present
+    finally:
+        release_db(conn)

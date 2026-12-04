@@ -14,7 +14,7 @@ from logistics.repositories._scope import _NO_SCOPE, company_scope_clause
 # JSONB columns on logistics_vehicles. psycopg2 cannot adapt a raw Python
 # dict into JSONB directly (it raises "can't adapt type 'dict'"), so any
 # dict value bound for one of these columns must be wrapped in Json().
-VEHICLE_JSONB_FIELDS = {'confirmed_fields'}
+VEHICLE_JSONB_FIELDS = {'confirmed_fields', 'reception_checklist'}
 
 # A document within this many days of expiry badges "expiră curând" (vs
 # "expirat" once past). Must stay in sync with the daily expiry alert.
@@ -28,6 +28,9 @@ VEHICLE_FIELDS = {
     'location_id', 'position_id', 'etapa_parc', 'predare',
     'eta', 'arrived_at', 'confirmed_fields', 'last_event_ts',
     'company_id',
+    # Flux 01 additions
+    'sales_user_id', 'sales_advisor_name', 'tip_stoc', 'client_name',
+    'association_status', 'received_cmr_document_id', 'reception_checklist',
 }
 
 
