@@ -218,3 +218,24 @@ def get_vehicle_detail(vehicle_id):
         detail['vehicle'].get('company_id') == getattr(current_user, 'company_id', None)
     )
     return jsonify(detail), 200
+
+
+@logistics_bp.route('/api/logistics/vehicles/<int:vehicle_id>/checklist', methods=['POST'])
+@login_required
+@logistics_required
+def toggle_checklist_item(vehicle_id):
+    """Tick/untick one destination-checklist item for this car (Fișă →
+    Activități). Body: `{label, done}`. Own-company WRITE only (the tenant
+    switcher is read-only): another tenant's car 403s, a missing one 404s."""
+    vehicle = _vehicle_repo.get_vehicle_by_id(vehicle_id)
+    if vehicle is None:
+        return jsonify({'error': 'Not found'}), 404
+    caller = _user_company_id()
+    if caller is None or vehicle.get('company_id') != caller:
+        return jsonify({'error': 'Forbidden'}), 403
+    body = request.get_json(silent=True) or {}
+    label = body.get('label')
+    if not label:
+        return jsonify({'error': 'label is required'}), 400
+    _vehicle_repo.set_checklist_item(vehicle_id, caller, label, bool(body.get('done')))
+    return jsonify({'ok': True}), 200
