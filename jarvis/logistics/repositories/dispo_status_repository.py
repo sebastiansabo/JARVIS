@@ -123,6 +123,19 @@ class DispoStatusRepository(BaseRepository):
                 return role
         return None
 
+    def get_status_for_role(self, company_id: int, role: str) -> Optional[str]:
+        """The single status configured for a role (the outbound side reports
+        the `livrat_dealer` status back to jarvis-alpha), or None when none is
+        mapped. When several are mapped, the first by name is returned."""
+        if role not in DISPO_ROLES:
+            raise ValueError(f'unknown role: {role!r}')
+        row = self.query_one(
+            'SELECT status FROM logistics_dispo_status_map '
+            'WHERE company_id = %s AND role = %s ORDER BY status LIMIT 1',
+            (company_id, role),
+        )
+        return row['status'] if row else None
+
     def missing_in_dispo(self, company_id: int) -> List[str]:
         """Statuses still mapped to a role but absent from the current
         catalog — Setări warns about these (the feed stopped publishing a

@@ -17,6 +17,7 @@ from flask import Flask  # noqa: E402
 
 from database import get_cursor, get_db, release_db  # noqa: E402
 from logistics import logistics_bp  # noqa: E402
+from logistics.repositories.dispo_status_repository import DispoStatusRepository  # noqa: E402
 from logistics.repositories.document_repository import LogisticsDocumentRepository  # noqa: E402
 from logistics.repositories.location_repository import LocationRepository, PositionRepository  # noqa: E402
 from logistics.repositories.outbound_event_repository import OutboundEventRepository  # noqa: E402
@@ -98,6 +99,30 @@ def test_reception_confirm_enqueues_livrat_dealer(require_real_db, bay, outbound
     assert livrat[0]['payload']['vin'] == 'WVWZZZ1KZAW002001'
     assert livrat[0]['payload']['order_ref'] == 'AW-OB-01'
     assert livrat[0]['payload']['has_damage'] is False
+
+
+# ── dispo_status comes from the livrat_dealer setting (Task 5c, D1) ─────────
+
+def test_reception_confirm_dispo_status_from_setting(require_real_db, bay, outbound_cleanup, logistics_cleanup):
+    """The outbound payload's `dispo_status` is the status an admin mapped to
+    role `livrat_dealer` — jarvis-alpha writes THAT back, not a hardcoded
+    string."""
+    DispoStatusRepository().set_role_statuses(TEST_COMPANY_ID, 'livrat_dealer', ['Livrat la dealer ✓'])
+    _confirm_clean_reception(bay, 'AW-OB-02', 'WVWZZZ1KZAW002002')
+    events = OutboundEventRepository().list_after(TEST_COMPANY_ID, 0, 100)
+    livrat = [e for e in events if e['code'] == 'Livrat dealer']
+    assert len(livrat) == 1
+    assert livrat[0]['payload']['dispo_status'] == 'Livrat la dealer ✓'
+
+
+def test_reception_confirm_dispo_status_null_when_unmapped(require_real_db, bay, outbound_cleanup, logistics_cleanup):
+    """With no `livrat_dealer` status configured, `dispo_status` is null (the
+    event still carries the CODE 'Livrat dealer')."""
+    _confirm_clean_reception(bay, 'AW-OB-03', 'WVWZZZ1KZAW002003')
+    events = OutboundEventRepository().list_after(TEST_COMPANY_ID, 0, 100)
+    livrat = [e for e in events if e['code'] == 'Livrat dealer']
+    assert len(livrat) == 1
+    assert livrat[0]['payload']['dispo_status'] is None
 
 
 # ── shared-secret auth ─────────────────────────────────────────────────────

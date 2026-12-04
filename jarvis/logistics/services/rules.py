@@ -363,11 +363,15 @@ def _enqueue_livrat_dealer_on_association(ctx: RuleContext, existing: Dict[str, 
         return
     vin = existing.get('vin') or ctx.payload.get('vin')
     has_damage = DamageRepository().has_open_cmr_repair(existing['id'])
+    # `dispo_status` is the status jarvis-alpha should write back — the one an
+    # admin mapped to role `livrat_dealer` (Task 5c), null when none is
+    # configured. The event CODE stays 'Livrat dealer' (the outbound type).
+    dispo_status = DispoStatusRepository().get_status_for_role(ctx.company_id, 'livrat_dealer')
     OutboundEventRepository().enqueue(
         ctx.company_id, ctx.order_ref, vin, _OUTBOUND_LIVRAT_DEALER,
         {'vin': vin, 'order_ref': ctx.order_ref,
          'arrived_at': datetime.now(timezone.utc).isoformat(),
-         'has_damage': has_damage, 'dispo_status': _OUTBOUND_LIVRAT_DEALER},
+         'has_damage': has_damage, 'dispo_status': dispo_status},
     )
 
 

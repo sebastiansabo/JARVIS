@@ -65,6 +65,7 @@ from logistics.repositories.delivery_request_repository import DeliveryRequestRe
 from logistics.repositories.group_repository import GroupRepository
 from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.location_repository import LocationRepository, PositionRepository
+from logistics.repositories.dispo_status_repository import DispoStatusRepository
 from logistics.repositories.outbound_event_repository import OutboundEventRepository
 from logistics.repositories.task_repository import TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
@@ -340,6 +341,13 @@ def _confirm_reception(task: Dict[str, Any], to_status: str, task_patch: Dict[st
     # event associates it — see rules.handle_transport_in_derulare).
     should_enqueue = old_vehicle.get('association_status') == _ASSOCIATION_ASOCIAT
     arrived_at_iso = datetime.now(timezone.utc).isoformat()
+    # `dispo_status` = the status an admin mapped to role `livrat_dealer`
+    # (Task 5c), null when none is configured. Resolved BEFORE the reception
+    # transaction opens (like arrived_at_iso), not with a read inside _work.
+    livrat_dispo_status = (
+        DispoStatusRepository().get_status_for_role(company_id, 'livrat_dealer')
+        if should_enqueue else None
+    )
 
     moved_old = {'status': old_status, 'task_id': task_id}
     moved_new = {'status': to_status, 'task_id': task_id}
@@ -383,7 +391,7 @@ def _confirm_reception(task: Dict[str, Any], to_status: str, task_patch: Dict[st
                 _OUTBOUND_LIVRAT_DEALER,
                 {'vin': reception['vin'], 'order_ref': old_vehicle.get('order_ref'),
                  'arrived_at': arrived_at_iso, 'has_damage': has_damage,
-                 'dispo_status': _OUTBOUND_LIVRAT_DEALER},
+                 'dispo_status': livrat_dispo_status},
                 cursor=cursor,
             )
         return updated
