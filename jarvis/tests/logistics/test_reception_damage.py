@@ -127,6 +127,48 @@ def test_damage_reception_rejected_without_any_cmr_damage(require_real_db, bay, 
     assert excinfo.value.code == 'reception_damage_incomplete'
 
 
+def test_photo_rejects_foreign_damage_id(require_real_db, logistics_cleanup, monkeypatch):
+    """IDOR guard: linking a photo to a damage_id that isn't on this vehicle /
+    the caller's company is rejected (before any upload)."""
+    from flask import Flask
+    from logistics import logistics_bp
+    import logistics.routes.vehicles as vehicles_routes
+    import logistics.routes.photos as photos_routes
+
+    other_company = 990003
+    foreign_vehicle = LogisticsVehicleRepository().create_vehicle(
+        {'order_ref': 'AW-DMG-IDOR-OTHER', 'company_id': other_company})
+    foreign = DamageRepository().create({'vehicle_id': foreign_vehicle['id'], 'company_id': other_company,
+                                         'zone': 'x', 'source': 'Daună CMR'})
+    try:
+        vehicle_id, _ = _vehicle_and_task('AW-DMG-IDOR')
+
+        class U:
+            company_id = TEST_COMPANY_ID
+            can_access_logistics = True
+            id = 1
+            name = 'U'
+            is_authenticated = True
+        monkeypatch.setattr(vehicles_routes, 'current_user', U())
+        monkeypatch.setattr(photos_routes, 'current_user', U())
+        app = Flask(__name__); app.register_blueprint(logistics_bp); app.config['LOGIN_DISABLED'] = True
+
+        r = app.test_client().post(
+            f'/api/logistics/vehicles/{vehicle_id}/photos',
+            data={'damage_id': str(foreign['id'])}, content_type='multipart/form-data')
+        assert r.status_code == 400
+        assert r.get_json()['error'] == 'Daună invalidă'
+    finally:
+        DamageRepository().delete(foreign['id'])
+        conn = get_db()
+        try:
+            cur = get_cursor(conn)
+            cur.execute('DELETE FROM logistics_vehicles WHERE company_id = %s', (other_company,))
+            conn.commit()
+        finally:
+            release_db(conn)
+
+
 def test_damage_reception_opens_repair_and_claim(require_real_db, bay, logistics_cleanup):
     """A complete 'Cu daună' reception confirms AND, in the same transaction,
     opens each CMR damage for repair + queues the importer claim; the

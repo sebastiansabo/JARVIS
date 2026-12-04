@@ -9,6 +9,7 @@ from flask import request, jsonify
 from flask_login import login_required, current_user
 
 from logistics import logistics_bp
+from logistics.repositories.damage_repository import DamageRepository
 from logistics.repositories.photo_repository import PhotoRepository
 from core.services import spaces_service
 from .vehicles import _user_company_id, logistics_required, _vehicle_repo
@@ -17,6 +18,7 @@ from ._uploads import store_upload, cleanup_key, SpacesDisabled, UploadTooLarge
 logger = logging.getLogger('jarvis.logistics')
 
 _photo_repo = PhotoRepository()
+_damage_repo = DamageRepository()
 
 
 @logistics_bp.route('/api/logistics/vehicles/<int:vehicle_id>/photos', methods=['POST'])
@@ -31,6 +33,24 @@ def upload_vehicle_photo(vehicle_id):
     caller = _user_company_id()
     if caller is None or vehicle.get('company_id') != caller:
         return jsonify({'error': 'Forbidden'}), 403
+
+    # Optional link to a damage record (Flux 01: overview/detail photos for a
+    # CMR damage recorded at reception). Validated BEFORE the upload (fail-fast,
+    # don't spend a Spaces upload on a bad id): must be a damage on THIS vehicle
+    # and the caller's own company — else reject (IDOR guard), never silently
+    # drop to NULL (that would hide a cross-tenant attempt).
+    damage_id = request.form.get('damage_id') if request.form else None
+    if damage_id not in (None, ''):
+        try:
+            damage_id = int(damage_id)
+        except (TypeError, ValueError):
+            return jsonify({'error': 'damage_id invalid'}), 400
+        dmg = _damage_repo.get_by_id(damage_id)
+        if dmg is None or dmg.get('vehicle_id') != vehicle_id or dmg.get('company_id') != caller:
+            return jsonify({'error': 'Daună invalidă'}), 400
+    else:
+        damage_id = None
+
     uploaded = request.files.get('file') if request.files else None
     if uploaded is None:
         return jsonify({'error': 'file is required'}), 400
@@ -40,13 +60,6 @@ def upload_vehicle_photo(vehicle_id):
         return jsonify({'error': 'Stocarea de fișiere nu este configurată'}), 400
     except UploadTooLarge:
         return jsonify({'error': 'Fișier prea mare (max 15 MB)'}), 413
-    # Optional link to a damage record (Flux 01: overview/detail photos for a
-    # CMR damage recorded at reception). Ignored unless a valid int is sent.
-    damage_id = request.form.get('damage_id') if request.form else None
-    try:
-        damage_id = int(damage_id) if damage_id not in (None, '') else None
-    except (TypeError, ValueError):
-        damage_id = None
     try:
         photo = _photo_repo.create({
             'vehicle_id': vehicle_id, 'company_id': caller, 'url': key,
