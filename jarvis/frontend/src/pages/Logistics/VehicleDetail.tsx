@@ -26,10 +26,10 @@ import {
   logisticsApi,
   type FisaVehicle, type FisaTask, type FisaHistoryRow,
   type LogisticsCost, type LogisticsDocument, type LogisticsPhoto, type LogisticsDamage,
-  type CareTaskMode,
 } from '@/api/logistics'
 import { extractErrorMessage } from './Parc.helpers'
 import { historyEventLabel, formatHistoryDiff } from './VehicleDetail.helpers'
+import ActivitatiTab from './ActivitatiTab'
 
 // Fișa mașinii — the car's full profile. A Dash-first overview (identity +
 // custody + activity + the editable Costuri/Documente, as drag-to-reorder
@@ -37,7 +37,7 @@ import { historyEventLabel, formatHistoryDiff } from './VehicleDetail.helpers'
 // Îngrijire/Costuri/Documente are editable only on an own-company car
 // (can_write); cross-company views are read-only.
 
-function fmtDate(value: string | null | undefined): string {
+export function fmtDate(value: string | null | undefined): string {
   if (!value) return '—'
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return value
@@ -106,7 +106,7 @@ export default function VehicleDetail() {
     )
   }
 
-  const { vehicle, tasks, care, history, checklist, logistics_costs, logistics_documents, carpark, can_write } = data
+  const { vehicle, tasks, history, checklist, logistics_costs, logistics_documents, carpark, can_write } = data
   const subtitle = [vehicle.order_ref, vehicle.destinatie].filter(Boolean).join(' · ')
 
   return (
@@ -132,8 +132,7 @@ export default function VehicleDetail() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList>
             <TabsTrigger value="dash">Dash</TabsTrigger>
-            <TabsTrigger value="pregatire">Pregătire</TabsTrigger>
-            <TabsTrigger value="ingrijire">Îngrijire</TabsTrigger>
+            <TabsTrigger value="activitati">Activități</TabsTrigger>
             <TabsTrigger value="poze">Poze & Daune</TabsTrigger>
             <TabsTrigger value="istoric">Istoric</TabsTrigger>
           </TabsList>
@@ -159,12 +158,12 @@ export default function VehicleDetail() {
           ]} />
         </TabsContent>
 
-        <TabsContent value="pregatire">
-          <PregatireTab checklist={checklist} tasks={tasks} />
-        </TabsContent>
-
-        <TabsContent value="ingrijire">
-          <IngrijireTab care={care} canWrite={can_write} vehicleId={vehicleId} onChanged={invalidate} />
+        <TabsContent value="activitati">
+          <ActivitatiTab
+            tasks={tasks} checklist={checklist}
+            checklistDone={data.checklist_done} checklistTotal={data.checklist_total}
+            checklistRemaining={data.checklist_remaining}
+            canWrite={can_write} vehicleId={vehicleId} onChanged={invalidate} />
         </TabsContent>
 
         <TabsContent value="poze">
@@ -327,7 +326,7 @@ function taskStatusClass(status: string): string {
   return 'border-transparent bg-muted text-muted-foreground'
 }
 
-function SectionCard({ title, icon, tint = 'blue', action, children }: {
+export function SectionCard({ title, icon, tint = 'blue', action, children }: {
   title: string; icon?: React.ReactNode; tint?: keyof typeof TINTS
   action?: React.ReactNode; children: React.ReactNode
 }) {
@@ -420,7 +419,7 @@ function CustodieCard({ vehicle, checklist }: { vehicle: FisaVehicle; checklist:
   )
 }
 
-function TaskLine({ task }: { task: FisaTask }) {
+export function TaskLine({ task }: { task: FisaTask }) {
   return (
     <div className="flex flex-wrap items-center gap-2 border-b border-border/50 py-1 text-sm last:border-b-0">
       <span className="font-medium">{task.action || task.type}</span>
@@ -629,105 +628,6 @@ function UploadDocumentDialog({ vehicleId, onClose, onDone }: { vehicleId: numbe
         <DialogFooter>
           <Button variant="ghost" onClick={onClose} disabled={upload.isPending}>Anulează</Button>
           <Button onClick={() => upload.mutate()} disabled={!valid || upload.isPending}>Încarcă</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function PregatireTab({ checklist, tasks }: { checklist: { destinatie: string; items: unknown[] } | null; tasks: FisaTask[] }) {
-  const prep = tasks.filter((t) => ['Recepție', 'Documente', 'Pregătire'].includes(t.type))
-  const items = (checklist?.items ?? []).map((i) => (typeof i === 'string' ? i : JSON.stringify(i)))
-  return (
-    <div className="grid gap-3 lg:grid-cols-2">
-      <SectionCard title={`Checklist${checklist?.destinatie ? ` · ${checklist.destinatie}` : ''}`}>
-        {items.length === 0
-          ? <p className="py-1.5 text-sm text-muted-foreground">Fără checklist pentru această destinație.</p>
-          : <ul className="list-disc space-y-1 pl-5 text-sm">{items.map((it, i) => <li key={i}>{it}</li>)}</ul>}
-      </SectionCard>
-      <SectionCard title="Task-uri de pregătire">
-        {prep.length === 0
-          ? <p className="py-1.5 text-sm text-muted-foreground">Fără task-uri.</p>
-          : prep.map((t) => <TaskLine key={t.id} task={t} />)}
-      </SectionCard>
-    </div>
-  )
-}
-
-function IngrijireTab({ care, canWrite, vehicleId, onChanged }: {
-  care: FisaTask[]; canWrite: boolean; vehicleId: number; onChanged: () => void
-}) {
-  const [open, setOpen] = useState(false)
-  return (
-    <SectionCard title="Îngrijire" action={canWrite && (
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}><Wrench className="h-4 w-4" /> Adaugă îngrijire</Button>
-    )}>
-      {care.length === 0
-        ? <p className="py-1.5 text-sm text-muted-foreground">Fără activități de îngrijire.</p>
-        : care.map((t) => <TaskLine key={t.id} task={t} />)}
-      {open && <AddCareDialog vehicleId={vehicleId} onClose={() => setOpen(false)} onDone={onChanged} />}
-    </SectionCard>
-  )
-}
-
-function AddCareDialog({ vehicleId, onClose, onDone }: { vehicleId: number; onClose: () => void; onDone: () => void }) {
-  const [mode, setMode] = useState<CareTaskMode>('done')
-  const [action, setAction] = useState('')
-  const [value, setValue] = useState('')
-  const [unit, setUnit] = useState('V')
-  const [dueAt, setDueAt] = useState('')
-  const save = useMutation({
-    mutationFn: () => logisticsApi.createCareTask(vehicleId, {
-      action: action.trim(), mode,
-      measured: mode === 'done' && value ? { value: Number(value), unit } : undefined,
-      dueAt: mode === 'schedule' ? dueAt : undefined,
-    }),
-    onSuccess: () => { toast.success('Îngrijire adăugată.'); onDone(); onClose() },
-    onError: (e) => toast.error(extractErrorMessage(e)),
-  })
-  const valid = action.trim().length > 0 && (mode === 'done' || dueAt.length > 0)
-  return (
-    <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader><DialogTitle>Adaugă îngrijire</DialogTitle></DialogHeader>
-        <div className="space-y-3">
-          <div className="flex gap-0.5 rounded-lg bg-muted p-0.5">
-            {([['done', 'Efectuat acum'], ['schedule', 'Programează']] as const).map(([m, label]) => (
-              <button key={m} type="button" onClick={() => setMode(m)}
-                className={`flex-1 rounded-md px-3 py-1 text-sm font-medium ${mode === m ? 'bg-background shadow-sm' : 'text-muted-foreground'}`}>
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="care-action">Acțiune</Label>
-            <Input id="care-action" value={action} placeholder="ex. Verificare baterie 12V"
-              onChange={(e) => setAction(e.target.value)} autoFocus />
-          </div>
-          {mode === 'done' ? (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="care-value">Rezultat măsurat</Label>
-                <Input id="care-value" type="number" value={value} onChange={(e) => setValue(e.target.value)} />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="care-unit">Unitate</Label>
-                <select id="care-unit" className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-                  value={unit} onChange={(e) => setUnit(e.target.value)}>
-                  <option>V</option><option>%</option>
-                </select>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              <Label htmlFor="care-due">Data și ora</Label>
-              <Input id="care-due" type="datetime-local" value={dueAt} onChange={(e) => setDueAt(e.target.value)} />
-            </div>
-          )}
-        </div>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose} disabled={save.isPending}>Anulează</Button>
-          <Button onClick={() => save.mutate()} disabled={!valid || save.isPending}>Salvează</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
