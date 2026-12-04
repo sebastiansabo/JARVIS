@@ -56,5 +56,50 @@ class DamageRepository(BaseRepository):
     def get_by_id(self, damage_id: int) -> Optional[Dict[str, Any]]:
         return self.query_one('SELECT * FROM logistics_vehicle_damages WHERE id = %s', (damage_id,))
 
+    def has_open_cmr_repair(self, vehicle_id: int) -> bool:
+        """True while the vehicle has any CMR damage still open for repair —
+        the `reparatie` readiness blocker (Task 6). Looks only at
+        repair_status; the claim lifecycle never affects readiness (R8)."""
+        row = self.query_one(
+            'SELECT 1 FROM logistics_vehicle_damages '
+            'WHERE vehicle_id = %s AND source = %s AND repair_status = %s LIMIT 1',
+            (vehicle_id, DAMAGE_SOURCE_CMR, REPAIR_OPEN),
+        )
+        return row is not None
+
+    def close_cmr_repairs(self, vehicle_id: int, closed_by: Optional[int], cursor) -> int:
+        """Close every open CMR repair on the vehicle (R9), stamping who/when,
+        inside the repair-task's Finalizat transaction (shared cursor).
+        Returns the number of rows closed."""
+        cursor.execute(
+            'UPDATE logistics_vehicle_damages SET repair_status = %s, repair_closed_by = %s, '
+            'repair_closed_at = CURRENT_TIMESTAMP '
+            'WHERE vehicle_id = %s AND source = %s AND repair_status = %s',
+            (REPAIR_CLOSED, closed_by, vehicle_id, DAMAGE_SOURCE_CMR, REPAIR_OPEN),
+        )
+        return cursor.rowcount
+
+    def update_claim(self, damage_id: int, claim_status: Optional[str] = None,
+                     claim_notes: Optional[str] = None, set_sent_at: bool = False) -> Dict[str, Any]:
+        """Update the importer-claim fields on a damage (R8). Sets claim_sent_at
+        when `set_sent_at` (the claim moved to 'Trimis la importator'). Returns
+        the updated row."""
+        sets, params = [], []
+        if claim_status is not None:
+            sets.append('claim_status = %s')
+            params.append(claim_status)
+        if claim_notes is not None:
+            sets.append('claim_notes = %s')
+            params.append(claim_notes)
+        if set_sent_at:
+            sets.append('claim_sent_at = CURRENT_TIMESTAMP')
+        if not sets:
+            return self.get_by_id(damage_id)
+        params.append(damage_id)
+        return self.execute(
+            f"UPDATE logistics_vehicle_damages SET {', '.join(sets)} WHERE id = %s RETURNING *",
+            tuple(params), returning=True,
+        )
+
     def delete(self, damage_id: int) -> int:
         return self.execute('DELETE FROM logistics_vehicle_damages WHERE id = %s', (damage_id,))

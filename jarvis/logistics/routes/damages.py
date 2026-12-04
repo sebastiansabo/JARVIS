@@ -9,7 +9,8 @@ from flask import request, jsonify
 from flask_login import login_required, current_user
 
 from logistics import logistics_bp
-from logistics.repositories.damage_repository import DamageRepository
+from logistics.repositories.damage_repository import CLAIM_SENT, DamageRepository
+from logistics.repositories.history_repository import HistoryRepository
 from core.services import spaces_service
 from .vehicles import _user_company_id, logistics_required, _vehicle_repo
 from ._uploads import store_upload, cleanup_key, SpacesDisabled, UploadTooLarge
@@ -17,6 +18,7 @@ from ._uploads import store_upload, cleanup_key, SpacesDisabled, UploadTooLarge
 logger = logging.getLogger('jarvis.logistics')
 
 _damage_repo = DamageRepository()
+_history_repo = HistoryRepository()
 
 
 @logistics_bp.route('/api/logistics/vehicles/<int:vehicle_id>/damages', methods=['POST'])
@@ -59,6 +61,45 @@ def create_vehicle_damage(vehicle_id):
         logger.error('Damage create failed (vehicle_id=%s): %s', vehicle_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500
     return jsonify({'damage': damage}), 201
+
+
+@logistics_bp.route('/api/logistics/damages/<int:damage_id>/claim', methods=['PATCH'])
+@login_required
+@logistics_required
+def update_damage_claim(damage_id):
+    """Track the importer claim on a CMR damage (R8): update claim_status /
+    claim_notes, stamping claim_sent_at when the claim is marked sent. Records
+    a `damage_claim_updated` history row. Own-company only. The claim lifecycle
+    never affects readiness."""
+    damage = _damage_repo.get_by_id(damage_id)
+    if damage is None:
+        return jsonify({'error': 'Not found'}), 404
+    caller = _user_company_id()
+    if caller is None or damage.get('company_id') != caller:
+        return jsonify({'error': 'Forbidden'}), 403
+
+    body = request.get_json(silent=True) or {}
+    claim_status = body.get('claim_status')
+    claim_notes = body.get('claim_notes')
+    if claim_status is None and claim_notes is None:
+        return jsonify({'error': 'claim_status sau claim_notes este necesar'}), 400
+
+    set_sent_at = claim_status == CLAIM_SENT and damage.get('claim_sent_at') is None
+    try:
+        updated = _damage_repo.update_claim(
+            damage_id, claim_status=claim_status, claim_notes=claim_notes, set_sent_at=set_sent_at,
+        )
+        _history_repo.record_history(
+            damage['vehicle_id'], 'damage_claim_updated',
+            {'claim_status': damage.get('claim_status')},
+            {'claim_status': updated.get('claim_status'), 'claim_notes': updated.get('claim_notes')},
+            actor=getattr(current_user, 'name', None) or getattr(current_user, 'email', None),
+            company_id=caller,
+        )
+    except Exception as e:
+        logger.error('Damage claim update failed (damage_id=%s): %s', damage_id, e, exc_info=True)
+        return jsonify({'error': 'Internal error'}), 500
+    return jsonify({'damage': updated}), 200
 
 
 @logistics_bp.route('/api/logistics/damages/<int:damage_id>', methods=['DELETE'])

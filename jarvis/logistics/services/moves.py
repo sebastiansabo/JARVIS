@@ -55,7 +55,9 @@ one `care_measured` row IS this move's history entry.
 """
 from typing import Any, Dict, Optional
 
+from logistics.flow_steps import FLOW_DAMAGE_REPAIR
 from logistics.repositories.damage_repository import DamageRepository
+from logistics.repositories.group_repository import GroupRepository
 from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.location_repository import LocationRepository, PositionRepository
 from logistics.repositories.task_repository import TaskRepository
@@ -65,10 +67,12 @@ _BLOCAT = 'Blocat'
 _FINALIZAT = 'Finalizat'
 _RECEPTIE = 'Recepție'
 _INGRIJIRE = 'Îngrijire'
+_SERVICE_GROUP = 'Service'
 _ETAPA_IN_PREGATIRE = 'În pregătire'
 _HISTORY_TASK_MOVED = 'task_moved'
 _HISTORY_RECEPTION_CONFIRMED = 'reception_confirmed'
 _HISTORY_CARE_MEASURED = 'care_measured'
+_HISTORY_REPAIR_CLOSED = 'repair_closed'
 _DEFAULT_ACTOR = 'user:unknown'
 
 # ctx['reception'] = {"vin","location_id","position_id","keys","condition"} --
@@ -192,6 +196,17 @@ def _build_patch(task: Dict[str, Any], to_status: str, ctx: Dict[str, Any]) -> D
         patch['block_next_action'] = block['next_action']
         return patch
 
+    if to_status == _FINALIZAT and task.get('flow_step') == FLOW_DAMAGE_REPAIR:
+        # Closing a CMR repair (R9): only a Service-group member may do it.
+        # Checked BEFORE any write; the validated actor is stashed under a
+        # key TASK_FIELDS doesn't whitelist, so move_task routes to the
+        # atomic _finalize_repair() path (close the damage + task + history).
+        actor_user_id = ctx.get('actor_user_id')
+        if not (_is_positive_int(actor_user_id) and GroupRepository().is_member(actor_user_id, _SERVICE_GROUP)):
+            raise MoveError('repair_requires_service')
+        patch['repair_close'] = {'actor_user_id': actor_user_id}
+        return patch
+
     if to_status == _FINALIZAT and task.get('type') == _RECEPTIE:
         # "Confirmă recepția" (Task 9). Both checks raise BEFORE any write:
         # all five fields present, then the location/bay tenant-validated
@@ -302,16 +317,30 @@ def _confirm_reception(task: Dict[str, Any], to_status: str, task_patch: Dict[st
         # R6: a car received with CMR damage is still confirmed received, and
         # each CMR damage is opened for repair + queued for the importer claim,
         # inside this same transaction (so a mid-write failure rolls back the
-        # whole reception, damage states included).
+        # whole reception, damage states included). The two follow-up tasks
+        # (importer claim + repair) are created in the same transaction too
+        # (Task 4).
         if has_damage:
             DamageRepository().open_cmr_damages_for_reception(vehicle_id, cursor)
+            from logistics.services import damage_flow
+            damage_flow.create_cmr_damage_tasks(old_vehicle, cursor)
         history_repo.record_history(
             vehicle_id, _HISTORY_RECEPTION_CONFIRMED, reception_old, reception_new,
             actor=actor, company_id=company_id, cursor=cursor,
         )
         return updated
 
-    return task_repo.execute_many(_work)
+    result = task_repo.execute_many(_work)
+
+    # R7: once the damaged reception is committed, tell the sales advisor (or
+    # the Dispo group when none is linked). A notification failure must never
+    # undo the reception, so this is a post-commit side effect, not part of
+    # the transaction above.
+    if has_damage:
+        from logistics.services import damage_flow
+        damage_flow.notify_cmr_damage(old_vehicle)
+
+    return result
 
 
 def _finalize_care_measurement(task: Dict[str, Any], task_patch: Dict[str, Any],
@@ -353,6 +382,34 @@ def _finalize_care_measurement(task: Dict[str, Any], task_patch: Dict[str, Any],
     return task_repo.execute_many(_work)
 
 
+def _finalize_repair(task: Dict[str, Any], to_status: str, task_patch: Dict[str, Any],
+                     old_status: str, actor_user_id: int, actor: str) -> Dict[str, Any]:
+    """Close a CMR repair (R9), run ATOMICALLY: the task-status update, the
+    close of the vehicle's open CMR damages (repair_status='Închisă',
+    repair_closed_by/at), and a `repair_closed` history row share one
+    transaction. The Service-group check already ran in _build_patch."""
+    task_id = task['id']
+    vehicle_id = task['vehicle_id']
+    company_id = task.get('company_id')
+
+    task_repo = TaskRepository()
+    history_repo = HistoryRepository()
+    damage_repo = DamageRepository()
+
+    def _work(cursor):
+        updated = task_repo.update_task(task_id, task_patch, cursor=cursor)
+        closed = damage_repo.close_cmr_repairs(vehicle_id, actor_user_id, cursor)
+        history_repo.record_history(
+            vehicle_id, _HISTORY_REPAIR_CLOSED,
+            {'status': old_status, 'task_id': task_id},
+            {'status': to_status, 'task_id': task_id, 'damages_closed': closed},
+            actor=actor, company_id=company_id, cursor=cursor,
+        )
+        return updated
+
+    return task_repo.execute_many(_work)
+
+
 def move_task(task_id: int, to_status: str, ctx: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Transition one Kanban card to `to_status`, enforcing whichever gate
     applies to this (current task, to_status) pair, and recording one audit
@@ -385,6 +442,7 @@ def move_task(task_id: int, to_status: str, ctx: Optional[Dict[str, Any]] = None
     # leak into it.
     reception = patch.pop('reception', None)
     measured = patch.pop('measured', None)
+    repair_close = patch.pop('repair_close', None)
     actor = ctx.get('actor') or _DEFAULT_ACTOR
 
     # Reception-confirm is its own atomic write path: the task status +
@@ -398,6 +456,9 @@ def move_task(task_id: int, to_status: str, ctx: Optional[Dict[str, Any]] = None
         return _confirm_reception(task, to_status, patch, old_status, reception, actor)
     if measured is not None:
         return _finalize_care_measurement(task, patch, old_status, measured, actor)
+    if repair_close is not None:
+        return _finalize_repair(task, to_status, patch, old_status,
+                                repair_close['actor_user_id'], actor)
 
     updated = task_repo.update_task(task_id, patch)
 

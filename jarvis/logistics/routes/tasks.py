@@ -28,8 +28,10 @@ from flask import request, jsonify
 from flask_login import login_required, current_user
 
 from logistics import logistics_bp
+from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.task_repository import BOARD_STATUSES, TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
+from logistics.services import notifications
 from logistics.services.moves import MoveError, move_task
 from logistics.services.task_completion import complete_task
 from .vehicles import _company_filters, _user_company_id, logistics_required
@@ -38,6 +40,7 @@ logger = logging.getLogger('jarvis.logistics')
 
 _task_repo = TaskRepository()
 _vehicle_repo = LogisticsVehicleRepository()
+_history_repo = HistoryRepository()
 
 # Query-string keys forwarded straight through to get_board()'s filters
 # dict when present and non-empty. location_id is handled separately (needs
@@ -137,6 +140,7 @@ def move_task_route(task_id):
         'reception': body.get('reception'),
         'measured': body.get('measured'),
         'actor': getattr(current_user, 'name', None) or getattr(current_user, 'email', None),
+        'actor_user_id': getattr(current_user, 'id', None),
     }
 
     try:
@@ -153,6 +157,53 @@ def move_task_route(task_id):
             'Task move failed (task_id=%r, to_status=%r): %s',
             task_id, to_status, e, exc_info=True,
         )
+        return jsonify({'error': 'Internal error'}), 500
+
+
+@logistics_bp.route('/api/logistics/tasks/<int:task_id>/missing', methods=['POST'])
+@login_required
+@logistics_required
+def task_missing_route(task_id):
+    """R3 — an expected car did not arrive at unload. Blocks its Recepție task
+    with Dispo as responsible + a next action, records a `reception_missing`
+    history row, and notifies the Dispo group to chase Curtici/transporter.
+    Dispo's answer + new ETA update the task's due_at via the existing ETA
+    path (the task stays the vehicle's open Recepție card while Blocat).
+
+    Own-company write guard, same as the move route."""
+    body = request.get_json(silent=True) or {}
+    task = _task_repo.get_task_by_id(task_id)
+    if task is None:
+        return jsonify({'error': f'task {task_id} not found'}), 400
+    caller_company_id = _user_company_id()
+    if caller_company_id is None or task.get('company_id') != caller_company_id:
+        return jsonify({'error': 'Forbidden'}), 403
+
+    note = (body.get('note') or '').strip()
+    next_action = note or 'Dispo verifică la Curtici/transportator și comunică noul ETA'
+    actor = getattr(current_user, 'name', None) or getattr(current_user, 'email', None)
+
+    try:
+        updated = move_task(task_id, 'Blocat', {
+            'block': {'responsible': 'Dispo', 'next_action': next_action},
+            'actor': actor,
+            'actor_user_id': getattr(current_user, 'id', None),
+        })
+        _history_repo.record_history(
+            task['vehicle_id'], 'reception_missing', None,
+            {'note': note or None, 'responsible': 'Dispo'},
+            actor=actor, company_id=caller_company_id,
+        )
+        notifications.notify_group(
+            caller_company_id, 'Dispo',
+            title='Mașină lipsă la descărcare',
+            message='O mașină așteptată nu a sosit pe trailer — poziția trebuie verificată la Curtici.',
+        )
+        return jsonify({'task': updated}), 200
+    except MoveError as e:
+        return jsonify({'error': e.code}), 400
+    except Exception as e:
+        logger.error('Task missing failed (task_id=%r): %s', task_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500
 
 
