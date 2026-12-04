@@ -9,6 +9,7 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
+import requests
 from flask import request, jsonify
 from flask_login import login_required, current_user
 
@@ -742,6 +743,17 @@ def _autovit_error_message(exc) -> str:
        "400 Bad Request for url ...", which names neither.
     5. Non-JSON/empty body -> a generic rejection note.
 
+    When `exc` has NO `.response` at all (status is None) — i.e. the
+    exception never reached a server response — the generic "Autovit a
+    respins cererea." would misleadingly read as a rejection. Before that
+    fallback, two cases are distinguished:
+    - `requests.ConnectionError`/`requests.Timeout` (network never completed)
+      -> "Autovit indisponibil temporar — reîncearcă mai târziu."
+    - `AutovitAuthError` that is NOT an `AutovitAuthBlockedError` (e.g. a
+      credential/invalid_grant failure from the token endpoint; the blocked
+      subclass is handled at the top of this function and returns before
+      reaching here) -> a credential-specific message.
+
     `exc` is normally the caught publish exception (an
     `AutovitAuthBlockedError`, or a `requests.HTTPError`/similar carrying a
     `.response`). A raw body string is also accepted directly and treated as
@@ -763,6 +775,11 @@ def _autovit_error_message(exc) -> str:
         return AUTH_BLOCK_MSG
     if status is not None and 500 <= status < 600:
         return f'Autovit indisponibil temporar (eroare {status}) — reîncearcă mai târziu.'
+    if status is None:
+        if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+            return 'Autovit indisponibil temporar — reîncearcă mai târziu.'
+        if isinstance(exc, AutovitAuthError):
+            return 'Autentificare Autovit eșuată — verifică datele contului Autovit.'
     try:
         data = json.loads(body) if body else {}
     except (json.JSONDecodeError, TypeError):

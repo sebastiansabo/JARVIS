@@ -74,3 +74,16 @@ def test_non_403_http_error_does_not_set_block(monkeypatch):
     key = c._state_key()
     assert key not in ac._AUTH_STATE or \
            ac._AUTH_STATE[key].get("blocked_until", 0) == 0
+
+def test_transport_error_propagates_and_does_not_set_block(monkeypatch):
+    # A connection-level failure (DNS/timeout/refused) is not an HTTP
+    # response at all — it must propagate as-is and must NOT trip the
+    # 403 circuit-breaker (no block recorded for this client's key).
+    monkeypatch.setattr("carpark.connectors.autovit.client.requests.post",
+        lambda *a, **k: (_ for _ in ()).throw(requests.ConnectionError("boom")))
+    c = _mk()
+    with pytest.raises(requests.ConnectionError):
+        c._get_token()
+    key = c._state_key()
+    assert key not in ac._AUTH_STATE or \
+           ac._AUTH_STATE[key].get("blocked_until", 0) == 0
