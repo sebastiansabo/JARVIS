@@ -225,9 +225,9 @@ describe('formatLastSyncLabel', () => {
 })
 
 describe('Statusuri Dispo helpers', () => {
-  it('lists the three roles in the fixed order', () => {
+  it('lists the four roles in the fixed order', () => {
     expect(DISPO_ROLE_META.map((r) => r.role)).toEqual([
-      'intrare_flux', 'stoc_curtici', 'livrat_dealer',
+      'intrare_flux', 'stoc_curtici', 'livrat_dealer', 'livrat_client',
     ])
   })
 

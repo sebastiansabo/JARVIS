@@ -25,26 +25,27 @@ beforeEach(() => {
 })
 
 describe('SetariStatusuriDispo', () => {
-  it('renders a picker for each of the three roles fed by the catalog', async () => {
+  it('renders a picker for each of the four roles fed by the catalog', async () => {
     getDispoStatuses.mockResolvedValue({
       catalog: ['În tranzit către dealer', 'Intrare Curtici', 'Livrat dealer'],
-      status_map: { intrare_flux: [], stoc_curtici: [], livrat_dealer: [] },
+      status_map: { intrare_flux: [], stoc_curtici: [], livrat_dealer: [], livrat_client: [] },
       missing_in_dispo: [],
     })
     wrap()
     expect(await screen.findByText('Intrare în flux')).toBeInTheDocument()
     expect(screen.getByText('Stoc Curtici')).toBeInTheDocument()
+    expect(screen.getByText('Livrat client')).toBeInTheDocument()
     // 'Livrat dealer' is both a role label and a catalog status here.
     expect(screen.getAllByText('Livrat dealer').length).toBeGreaterThan(0)
     // each catalog status appears as a selectable option (one checkbox label
-    // per status, per role => 3 roles * 3 statuses)
-    expect(screen.getAllByText('În tranzit către dealer').length).toBe(3)
+    // per status, per role => 4 roles * 1 occurrence of this status each)
+    expect(screen.getAllByText('În tranzit către dealer').length).toBe(4)
   })
 
   it('shows the "catalog not received yet" note when the catalog is empty', async () => {
     getDispoStatuses.mockResolvedValue({
       catalog: [],
-      status_map: { intrare_flux: [], stoc_curtici: [], livrat_dealer: [] },
+      status_map: { intrare_flux: [], stoc_curtici: [], livrat_dealer: [], livrat_client: [] },
       missing_in_dispo: [],
     })
     wrap()
@@ -54,7 +55,7 @@ describe('SetariStatusuriDispo', () => {
   it('warns about mapped statuses missing from the catalog', async () => {
     getDispoStatuses.mockResolvedValue({
       catalog: ['Altceva'],
-      status_map: { intrare_flux: ['Vechi'], stoc_curtici: [], livrat_dealer: [] },
+      status_map: { intrare_flux: ['Vechi'], stoc_curtici: [], livrat_dealer: [], livrat_client: [] },
       missing_in_dispo: ['Vechi'],
     })
     wrap()
@@ -64,12 +65,12 @@ describe('SetariStatusuriDispo', () => {
   it('saves a role mapping when a status is checked', async () => {
     getDispoStatuses.mockResolvedValue({
       catalog: ['În tranzit către dealer'],
-      status_map: { intrare_flux: [], stoc_curtici: [], livrat_dealer: [] },
+      status_map: { intrare_flux: [], stoc_curtici: [], livrat_dealer: [], livrat_client: [] },
       missing_in_dispo: [],
     })
     setDispoStatusMap.mockResolvedValue({
       catalog: ['În tranzit către dealer'],
-      status_map: { intrare_flux: ['În tranzit către dealer'], stoc_curtici: [], livrat_dealer: [] },
+      status_map: { intrare_flux: ['În tranzit către dealer'], stoc_curtici: [], livrat_dealer: [], livrat_client: [] },
       missing_in_dispo: [],
     })
     wrap()

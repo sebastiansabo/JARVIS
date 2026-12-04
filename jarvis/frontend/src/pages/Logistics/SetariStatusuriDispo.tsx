@@ -44,7 +44,7 @@ export function SetariStatusuriDispo() {
       </div>
 
       {isPending || !config ? (
-        <div className="space-y-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-28 w-full rounded-lg" />)}</div>
+        <div className="space-y-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-28 w-full rounded-lg" />)}</div>
       ) : (
         <>
           {config.catalog.length === 0 && (

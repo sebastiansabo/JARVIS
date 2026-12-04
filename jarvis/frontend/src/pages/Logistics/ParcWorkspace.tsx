@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Sun, LayoutGrid, List, CalendarDays, Settings } from 'lucide-react'
+import { Workflow, Sun, ListChecks, List, CalendarDays, Settings } from 'lucide-react'
 
 import { PageHeader } from '@/components/shared/PageHeader'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
@@ -16,20 +16,25 @@ import { useAuthStore } from '@/stores/authStore'
 import { useLogisticsStore } from '@/stores/logisticsStore'
 import { ParcList } from './Parc'
 import { ParcBoard } from './Kanban'
+import { StageBoard } from './StageBoard'
 import { Azi } from './Azi'
 import { ParcCalendar } from './Calendar'
 import { Setari } from './Setari'
 
 const ALL_COMPANIES_VALUE = 'all'
 
-export type ParcTab = 'azi' | 'status' | 'parc' | 'calendar' | 'setari'
+export type ParcTab = 'flux' | 'azi' | 'activitati' | 'parc' | 'calendar' | 'setari'
 
 export const TAB_PARAM = 'tab'
-const DEFAULT_TAB: ParcTab = 'parc'
+const DEFAULT_TAB: ParcTab = 'flux'
 
+// "Flux" (the derived process board) is the PRIMARY operational view and
+// shows first; the generic task-Kanban moved to "Activități" for task-level
+// work (Phase 2, stage-board design doc).
 const TAB_CONFIG: { value: ParcTab; label: string; icon: typeof Sun }[] = [
+  { value: 'flux', label: 'Flux', icon: Workflow },
   { value: 'azi', label: 'Azi', icon: Sun },
-  { value: 'status', label: 'Status', icon: LayoutGrid },
+  { value: 'activitati', label: 'Activități', icon: ListChecks },
   { value: 'parc', label: 'Parc', icon: List },
   { value: 'calendar', label: 'Calendar', icon: CalendarDays },
   { value: 'setari', label: 'Setări', icon: Settings },
@@ -39,12 +44,11 @@ function isParcTab(value: string | null): value is ParcTab {
   return value !== null && TAB_CONFIG.some((t) => t.value === value)
 }
 
-/** Single Parc page hosting all five workspace tabs -- Azi · Status · Parc ·
- * Calendar · Setări -- replacing the earlier two-way Listă/Kanban toggle.
- * `status` renders the existing Kanban board (ParcBoard), `parc` the
- * existing register (ParcList); `azi`/`calendar`/`setari` are stubs filled
- * in by later tasks. The active tab lives in the `?tab=` query param
- * (default `azi` when absent/invalid) so Back/refresh restores it --
+/** Single Parc page hosting the workspace tabs -- Flux · Azi · Activități ·
+ * Parc · Calendar · Setări. `flux` (the primary view) renders the derived
+ * process stage board (StageBoard); `activitati` the task-Kanban (ParcBoard);
+ * `parc` the register (ParcList). The active tab lives in the `?tab=` query
+ * param (default `flux` when absent/invalid) so Back/refresh restores it --
  * ParcList's own filter/sort params merge alongside it rather than
  * clobbering it (see Parc.tsx's `withTab` helper). */
 export default function ParcWorkspace() {
@@ -130,10 +134,13 @@ export default function ParcWorkspace() {
           ))}
         </TabsList>
 
+        <TabsContent value="flux">
+          <StageBoard />
+        </TabsContent>
         <TabsContent value="azi">
           <Azi />
         </TabsContent>
-        <TabsContent value="status">
+        <TabsContent value="activitati">
           <ParcBoard />
         </TabsContent>
         <TabsContent value="parc">

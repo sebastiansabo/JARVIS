@@ -168,7 +168,7 @@ export function approvalStateBadgeVariant(state: CareProgram['approval_state']):
 
 // ── Statusuri Dispo (Task 5c, D1) ──────────────────────────────────────────
 
-/** The three roles a Dispo status can play, in display order, with the RO
+/** The four roles a Dispo status can play, in display order, with the RO
  * label + help text each picker shows. The `role` keys are the fixed
  * vocabulary (mirrored in dispo_status_repository.DISPO_ROLES); status values
  * themselves are data an admin maps. */
@@ -187,6 +187,11 @@ export const DISPO_ROLE_META: { role: DispoRole; label: string; description: str
     role: 'livrat_dealer',
     label: 'Livrat dealer',
     description: 'Statusul raportat înapoi în Dispo când mașina este confirmată livrată la dealer.',
+  },
+  {
+    role: 'livrat_client',
+    label: 'Livrat client',
+    description: 'Statusul raportat înapoi în Dispo când mașina este predată clientului (terminusul Predat).',
   },
 ]
 

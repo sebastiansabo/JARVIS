@@ -312,8 +312,9 @@ export interface GroupMember { id: number; user_id: number; name: string | null;
 
 // ── Configurable Dispo statuses (Task 5c, D1) — the status catalog
 // jarvis-alpha publishes + the status->role map an admin maintains. NO Dispo
-// status string is hardcoded; the three roles are the fixed vocabulary.
-export const DISPO_ROLES = ['intrare_flux', 'stoc_curtici', 'livrat_dealer'] as const
+// status string is hardcoded; the four roles are the fixed vocabulary
+// (`livrat_client` added in Phase 2 for the Predat → Livrat client outbound).
+export const DISPO_ROLES = ['intrare_flux', 'stoc_curtici', 'livrat_dealer', 'livrat_client'] as const
 export type DispoRole = typeof DISPO_ROLES[number]
 export interface DispoStatusConfig {
   catalog: string[]
@@ -587,6 +588,48 @@ export interface DeliveryDetail {
   accessories: DeliveryAccessory[]
 }
 
+// ── Stage board (GET /api/logistics/stages) — Phase 2 ───────────────────
+// A READ-ONLY reflection of the Flux-01 engine: the six process-stage columns
+// (derived server-side from existing state), each with its cars + chips.
+// Mirrors jarvis/logistics/services/stages.py (STAGE_COLUMNS keys/labels).
+export type StageKey =
+  | 'in_tranzit'
+  | 'receptionat'
+  | 'dauna'
+  | 'in_pregatire'
+  | 'pregatit'
+  | 'predat'
+
+export type StageChipTone = 'neutral' | 'warn' | 'danger'
+
+export interface StageChip {
+  label: string
+  tone: StageChipTone
+  /** ISO timestamp shown beside the label (reception ETA / blocker ETA). */
+  eta?: string | null
+}
+
+export interface StageCard {
+  id: number
+  model: string | null
+  order_ref: string
+  vin: string | null
+  stage: StageKey
+  /** The owning role (from the open blocker's owner, or the stage default). */
+  owner: string | null
+  chips: StageChip[]
+}
+
+export interface StageColumn {
+  key: StageKey
+  label: string
+  cars: StageCard[]
+}
+
+export interface StagesResponse {
+  columns: StageColumn[]
+}
+
 export const logisticsApi = {
   // `scope` is the tenant switcher: a company id, 'all' (Toate Companiile),
   // or omitted/null -> the backend falls back to current_user's own company
@@ -781,4 +824,16 @@ export const logisticsApi = {
     api.patch<{ accessory: DeliveryAccessory }>(`/api/logistics/accessories/${accessoryId}`, { status, eta }),
   markReady: (vehicleId: number, position_id: number) =>
     api.post<{ vehicle: FisaVehicle }>(`/api/logistics/vehicles/${vehicleId}/ready`, { position_id }),
+
+  // ── Stage board (Phase 2) ──
+  // The derived 6-column process board. Same tenant-scope note as
+  // listVehicles/getBoard. See jarvis/logistics/routes/stages.py.
+  getStages: (scope?: LogisticsCompanyScope) =>
+    api.get<StagesResponse>('/api/logistics/stages', withScope({}, scope)),
+
+  // Mark a 'Pregătit de predare' car as handed to the client ('Predat') — the
+  // Predat terminus; enqueues the 'Livrat client' outbound event. Logistică
+  // group only (jarvis/logistics/routes/delivery.py::mark_delivered_route).
+  markDelivered: (vehicleId: number) =>
+    api.post<{ vehicle: FisaVehicle }>(`/api/logistics/vehicles/${vehicleId}/delivered`, {}),
 }
