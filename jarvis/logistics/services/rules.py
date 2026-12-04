@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Optional
 
 from logistics.repositories.damage_repository import DamageRepository
+from logistics.repositories.dispo_status_repository import DispoStatusRepository
 from logistics.repositories.dispo_stock_repository import DispoStockRepository
 from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.outbound_event_repository import OutboundEventRepository
@@ -471,13 +472,49 @@ def handle_eta_actualizat(ctx: RuleContext) -> Dict[str, Any]:
     }
 
 
+def handle_status_dispo(ctx: RuleContext) -> Dict[str, Any]:
+    """`Status Dispo` (Task 5c, D1) — the configurable inbound. jarvis-alpha
+    sends the raw Dispo status in `payload['status']`; Parc resolves its role
+    from `logistics_dispo_status_map` (an admin setting) and delegates. NO
+    Dispo status string is hardcoded here.
+
+    - role `intrare_flux`: a car enters the flow. First event for the order →
+      `handle_transport_in_derulare` (creates the vehicle + Recepție task,
+      due_at from `payload['eta']`). A repeat on the SAME order with a changed
+      `eta` → `handle_eta_actualizat` semantics (the open Recepție task's
+      due_at is moved, never a second card).
+    - role `stoc_curtici`: a Curtici-stock mirror row → `handle_stoc_curtici`.
+    - no role (unmapped status, or a `livrat_dealer`/outbound-only status):
+      `{"result": "ignored"}`. apply_event still logs the raw status (payload
+      is stored), so Setări → Sincronizare shows which statuses arrive
+      unmapped and an admin can map them.
+    """
+    role = DispoStatusRepository().get_role_for_status(ctx.company_id, ctx.payload.get('status'))
+    if role == 'intrare_flux':
+        # Resolve the row the same way handle_eta_actualizat does (order_ref,
+        # global): a known order is a repeat → ETA-update semantics; an unknown
+        # order is first-seen → the full create/vin-backfill of Transport.
+        if ctx.vehicle_repo.get_vehicle_by_order_ref(ctx.order_ref) is not None:
+            return handle_eta_actualizat(ctx)
+        return handle_transport_in_derulare(ctx)
+    if role == 'stoc_curtici':
+        return handle_stoc_curtici(ctx)
+    return {'result': _RESULT_IGNORED}
+
+
 # trigger_code -> handler. Each handler owns its own idempotency semantics
 # (see module docstring) — adding a rule is one entry here plus a
 # `handle_*` function, with no changes to intake.py's dispatch.
+#
+# `Status Dispo` is the configurable inbound (Task 5c): it resolves the role
+# from settings and delegates. The literal codes below stay registered so the
+# contract tests and the Setări → Sincronizare simulator can still drive the
+# handlers directly without a configured status map.
 RULES: Dict[str, RuleHandler] = {
     'Transport in derulare': handle_transport_in_derulare,
     'ETA actualizat': handle_eta_actualizat,
     'Stoc Curtici': handle_stoc_curtici,
+    'Status Dispo': handle_status_dispo,
 }
 
 

@@ -174,17 +174,30 @@ def logistics_cleanup():
             'mocked) — skipping logistics DB-backed test'
         )
 
+    # Standalone (non-vehicle) logistics tables keyed by the sentinel company
+    # that the vehicle cascade doesn't reach — cleared both sides of the test.
+    _aux_tables = (
+        'logistics_outbound_events', 'logistics_dispo_statuses', 'logistics_dispo_status_map',
+        'logistics_dispo_stock', 'logistics_intake_events',
+    )
+
+    def _clear_aux(cur):
+        for table in _aux_tables:
+            cur.execute(f'DELETE FROM {table} WHERE company_id = %s', (TEST_COMPANY_ID,))
+
     conn = get_db()
     try:
         cur = get_cursor(conn)
         # Defensive: clean up any leftover rows from a previously crashed run.
         cur.execute('DELETE FROM logistics_vehicles WHERE company_id = %s', (TEST_COMPANY_ID,))
+        _clear_aux(cur)
         conn.commit()
         yield
     finally:
         try:
             cur = get_cursor(conn)
             cur.execute('DELETE FROM logistics_vehicles WHERE company_id = %s', (TEST_COMPANY_ID,))
+            _clear_aux(cur)
             conn.commit()
             cur.execute(
                 'SELECT COUNT(*) AS cnt FROM logistics_vehicles WHERE company_id = %s',

@@ -29,6 +29,7 @@ from flask import request, jsonify
 from flask_login import login_required
 
 from logistics import logistics_bp
+from logistics.repositories.dispo_status_repository import DispoStatusRepository
 from logistics.repositories.intake_event_repository import IntakeEventRepository
 from logistics.repositories.mapping_rule_repository import MappingRuleRepository
 from logistics.services.intake import apply_event
@@ -189,7 +190,11 @@ def intake_mapping():
 
     try:
         rules = MappingRuleRepository().get_active_rules(company_id=company_id)
-        return jsonify({'rules': rules}), 200
+        # Task 5c: the status->role map so jarvis-alpha can push only the
+        # statuses that matter (a car entering the flow / Curtici stock / the
+        # status to report back as Livrat dealer).
+        status_map = DispoStatusRepository().get_role_map(company_id)
+        return jsonify({'rules': rules, 'status_map': status_map}), 200
     except Exception as e:
         logger.error(f'Fetching active mapping rules failed: {e}', exc_info=True)
         return jsonify({'error': 'Internal error'}), 500
