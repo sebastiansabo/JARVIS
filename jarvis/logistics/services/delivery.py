@@ -1,0 +1,171 @@
+"""Delivery preparation (Task 7, R10/R11/R16): Sales requests a car be
+prepared for handover. A sub-2-day notice only WARNS (never rejects, D4). An
+open CMR repair stores the request as provisional (no prep tasks yet); the
+repair closing converts it to firm and spins up the tasks. A date change
+re-derives task due dates but NEVER clears a blocker or a task status.
+
+No SQL here — all DB access through the repositories. sync_predare runs after
+every write so `predare` tracks the blockers.
+"""
+import logging
+from datetime import date, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+
+from logistics.flow_steps import (
+    FLOW_ACCESSORIES_CHECK, FLOW_COSMETIC, FLOW_PLATES, FLOW_TECH_CHECK,
+)
+from logistics.repositories.accessory_repository import AccessoryRepository
+from logistics.repositories.damage_repository import DamageRepository
+from logistics.repositories.delivery_request_repository import (
+    STATUS_REQUESTED, STATUS_RESCHEDULED, DeliveryRequestRepository,
+)
+from logistics.repositories.history_repository import HistoryRepository
+from logistics.repositories.task_repository import TaskRepository
+from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
+from logistics.services import notifications, readiness
+from logistics.services.moves import MoveError
+
+logger = logging.getLogger('jarvis.logistics')
+
+_ETAPA_IN_TRANZIT = 'În tranzit'
+_SHORT_NOTICE_DAYS = 2  # calendar days (D4)
+_WARN_SHORT_NOTICE = 'delivery_notice_short'
+
+# The preparation steps a firm request creates. (flow_step, assignee, action,
+# depends_on_step). cosmetics can't start before the technical check passes
+# (Task 8 dependency gate). type stays 'Programare' (within the existing set).
+_PREP_STEPS = [
+    (FLOW_TECH_CHECK, 'Service', 'Verificare tehnică de predare', None),
+    (FLOW_COSMETIC, 'Logistică', 'Cosmetică: spălare, curățare, polish', FLOW_TECH_CHECK),
+    (FLOW_PLATES, 'Logistică', 'Pregătire numere de înmatriculare', None),
+]
+_ACCESSORIES_STEP = (FLOW_ACCESSORIES_CHECK, 'Logistică', 'Verificare accesorii comandate', None)
+
+_vehicle_repo = LogisticsVehicleRepository()
+_request_repo = DeliveryRequestRepository()
+_task_repo = TaskRepository()
+_damage_repo = DamageRepository()
+_accessory_repo = AccessoryRepository()
+_history_repo = HistoryRepository()
+
+
+def _is_short_notice(delivery_date: date) -> bool:
+    return delivery_date is not None and delivery_date < date.today() + timedelta(days=_SHORT_NOTICE_DAYS)
+
+
+def _create_prep_tasks(vehicle_id: int, company_id: int, delivery_date, has_accessories: bool) -> None:
+    specs = list(_PREP_STEPS)
+    if has_accessories:
+        specs.append(_ACCESSORIES_STEP)
+    for flow_step, assignee, action, depends in specs:
+        _task_repo.create_task({
+            'vehicle_id': vehicle_id, 'company_id': company_id, 'action': action,
+            'type': 'Programare', 'flow_step': flow_step, 'assignee': assignee,
+            'depends_on_step': depends, 'due_at': delivery_date,
+        })
+
+
+def _notify_dispo_logistics(company_id: int, title: str, message: str) -> None:
+    for group in ('Dispo', 'Logistică'):
+        notifications.notify_group(company_id, group, title=title, message=message)
+
+
+def create_delivery_request(vehicle_id: int, delivery_date: date, sales_user_id: Optional[int],
+                            requested_by: Optional[int], accessories: Optional[List[str]],
+                            actor: str) -> Tuple[Dict[str, Any], List[str]]:
+    """Create the one active delivery request for a vehicle. Returns (request,
+    warnings). Raises MoveError for a car not yet received or one that already
+    has an active request."""
+    vehicle = _vehicle_repo.get_vehicle_by_id(vehicle_id)
+    if vehicle is None:
+        raise ValueError(f'vehicle {vehicle_id} not found')
+    if vehicle.get('etapa_parc') == _ETAPA_IN_TRANZIT:
+        raise MoveError('delivery_requires_received')
+    if _request_repo.get_active(vehicle_id) is not None:
+        raise MoveError('delivery_request_exists')
+
+    company_id = vehicle.get('company_id')
+    accessories = accessories or []
+    short_notice = _is_short_notice(delivery_date)
+    provisional = _damage_repo.has_open_cmr_repair(vehicle_id)
+
+    request = _request_repo.create({
+        'vehicle_id': vehicle_id, 'company_id': company_id, 'requested_by': requested_by,
+        'sales_user_id': sales_user_id, 'delivery_date': delivery_date,
+        'short_notice': short_notice, 'provisional': provisional, 'status': STATUS_REQUESTED,
+    })
+
+    if sales_user_id:
+        _vehicle_repo.update_vehicle(vehicle_id, {'sales_user_id': sales_user_id})
+    for name in accessories:
+        _accessory_repo.create({'vehicle_id': vehicle_id, 'company_id': company_id,
+                                'request_id': request['id'], 'name': name, 'status': 'Comandat'})
+    if not provisional:
+        _create_prep_tasks(vehicle_id, company_id, delivery_date, has_accessories=bool(accessories))
+
+    _history_repo.record_history(
+        vehicle_id, 'delivery_requested', None,
+        {'delivery_date': str(delivery_date), 'short_notice': short_notice, 'provisional': provisional},
+        actor=actor, company_id=company_id,
+    )
+    title = 'Solicitare livrare (preaviz sub 2 zile)' if short_notice else 'Solicitare livrare'
+    _notify_dispo_logistics(company_id, title,
+                            f'Cerere de pregătire pentru livrare la {delivery_date}.')
+    readiness.sync_predare(vehicle_id)
+    return request, ([_WARN_SHORT_NOTICE] if short_notice else [])
+
+
+def change_delivery_date(vehicle_id: int, new_date: date, reason: Optional[str],
+                         actor: str) -> Tuple[Dict[str, Any], List[str]]:
+    """Reschedule the active request's date. Re-derives prep-task due dates and
+    re-warns on a short notice, but NEVER changes a task status or clears a
+    blocker (R16). Returns (request, warnings)."""
+    request = _request_repo.get_active(vehicle_id)
+    if request is None:
+        raise MoveError('no_active_delivery_request')
+    company_id = request.get('company_id')
+    old_date = request.get('delivery_date')
+    short_notice = _is_short_notice(new_date)
+
+    _request_repo.update(request['id'], {
+        'delivery_date': new_date, 'short_notice': short_notice, 'status': STATUS_RESCHEDULED,
+    })
+    # Re-derive ONLY due_at on the prep tasks — never their status.
+    for flow_step in (FLOW_TECH_CHECK, FLOW_COSMETIC, FLOW_PLATES, FLOW_ACCESSORIES_CHECK):
+        task = _task_repo.get_by_flow_step(vehicle_id, flow_step)
+        if task is not None:
+            _task_repo.update_task(task['id'], {'due_at': new_date})
+
+    _history_repo.record_history(
+        vehicle_id, 'delivery_date_changed',
+        {'delivery_date': str(old_date)},
+        {'delivery_date': str(new_date), 'reason': reason},
+        actor=actor, company_id=company_id,
+    )
+    _notify_dispo_logistics(company_id, 'Dată livrare modificată',
+                            f'Noua dată de livrare: {new_date}.'
+                            + (' Preaviz sub 2 zile.' if short_notice else ''))
+    readiness.sync_predare(vehicle_id)
+    return _request_repo.get_by_id(request['id']), ([_WARN_SHORT_NOTICE] if short_notice else [])
+
+
+def convert_provisional_to_firm(vehicle_id: int) -> Optional[Dict[str, Any]]:
+    """When the last CMR repair closes (Task 4), turn a provisional request
+    firm and create the prep tasks. No-op when there's no provisional request
+    or a repair is still open. Called from moves._finalize_repair."""
+    request = _request_repo.get_active(vehicle_id)
+    if request is None or not request.get('provisional'):
+        return None
+    if _damage_repo.has_open_cmr_repair(vehicle_id):
+        return None
+
+    _request_repo.update(request['id'], {'provisional': False})
+    has_accessories = bool(_accessory_repo.list_for_vehicle(vehicle_id))
+    _create_prep_tasks(vehicle_id, request.get('company_id'), request.get('delivery_date'),
+                       has_accessories=has_accessories)
+    _history_repo.record_history(
+        vehicle_id, 'delivery_request_firmed', {'provisional': True}, {'provisional': False},
+        actor='system:repair-closed', company_id=request.get('company_id'),
+    )
+    readiness.sync_predare(vehicle_id)
+    return _request_repo.get_by_id(request['id'])

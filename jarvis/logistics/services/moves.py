@@ -430,7 +430,16 @@ def _finalize_repair(task: Dict[str, Any], to_status: str, task_patch: Dict[str,
         )
         return updated
 
-    return task_repo.execute_many(_work)
+    updated = task_repo.execute_many(_work)
+
+    # R9/Task 7: closing the repair unblocks delivery — a provisional request
+    # becomes firm (creating its prep tasks), and predare re-syncs. Post-commit
+    # side effects (lazy import to avoid a cycle: delivery -> moves.MoveError).
+    from logistics.services import delivery as delivery_service
+    from logistics.services import readiness
+    delivery_service.convert_provisional_to_firm(vehicle_id)
+    readiness.sync_predare(vehicle_id)
+    return updated
 
 
 def move_task(task_id: int, to_status: str, ctx: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

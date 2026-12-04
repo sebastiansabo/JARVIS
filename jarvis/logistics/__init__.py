@@ -32,3 +32,4 @@ from .routes import photos  # noqa: F401, E402
 from .routes import damages  # noqa: F401, E402
 from .routes import reception  # noqa: F401, E402
 from .routes import outbound  # noqa: F401, E402
+from .routes import delivery  # noqa: F401, E402
