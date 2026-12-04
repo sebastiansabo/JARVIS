@@ -130,3 +130,70 @@ def test_save_account_allows_admin(client, monkeypatch):
                     json={'email': 'a@b.c', 'client_id': 'x',
                           'client_secret': 's', 'password': 'p'})
     assert r.status_code == 201 and r.get_json()['success'] is True
+
+
+# ── publish: auth-block fails fast with 503 + Retry-After (Task 4) ─────────
+#
+# `service.republish_vehicle` (Task 3) now reports an Autovit auth-block via
+# `auth_blocked`/`retry_after` in its failure dict instead of a plain
+# success=False. Before this test, the route collapsed EVERY failure
+# (including an auth-block) into a flat 502 — the browser would then wait
+# out DigitalOcean's ~60s gateway timeout on an Autovit call that was never
+# going to succeed, surfacing as a confusing 504 instead of a fast, actionable
+# 503+Retry-After. `republish_vehicle` is patched directly on the routes
+# module (imported there via `from .service import republish_vehicle`), so
+# this exercises only the route's translation of the result dict — not the
+# service internals (covered by test_autovit_service.py).
+#
+# `publish` stacks flask_login's real `@login_required` (imported directly
+# into routes.py) in front of `@carpark_edit_required`, unlike every other
+# route in this file (which only use the home-grown `admin_required`/
+# `carpark_required` that read a monkeypatched plain `current_user` object).
+# The real `@login_required` walks flask_login's LocalProxy, which needs
+# either a registered login_manager or `LOGIN_DISABLED` — hence a dedicated
+# app/client fixture pair here (mirrors test_autovit_taxonomy_routes.py's
+# `app` fixture) instead of reusing the module's plain `client` fixture.
+
+@pytest.fixture
+def publish_client():
+    app = Flask(__name__)
+    app.register_blueprint(autovit_bp)
+    app.config['TESTING'] = True
+    app.config['LOGIN_DISABLED'] = True
+    return app.test_client()
+
+
+def _publish_setup(monkeypatch, result):
+    """Stub every seam `publish()` touches before calling `republish_vehicle`,
+    then stub `republish_vehicle` itself to return `result`."""
+    monkeypatch.setattr(routes_mod._repo, 'get',
+                        lambda account_id: {'id': account_id, 'connector_type': 'autovit',
+                                            'config': {}, 'credentials': {}})
+    monkeypatch.setattr(routes_mod._vehicle_repo, 'get_by_id', lambda vid: {'id': vid})
+    monkeypatch.setattr(routes_mod._taxonomy_repo, 'get_map', lambda: {})
+    monkeypatch.setattr(routes_mod._taxonomy_repo, 'get_cache', lambda: [])
+    monkeypatch.setattr(routes_mod._photo_repo, 'urls', lambda vid: [])
+    monkeypatch.setattr(routes_mod, 'republish_vehicle', lambda *a, **k: result)
+
+
+def test_publish_auth_blocked_returns_503_with_retry_after(publish_client, monkeypatch):
+    _set_user(monkeypatch, AdminUser())
+    _publish_setup(monkeypatch, {'success': False, 'auth_blocked': True,
+                                 'retry_after': 240, 'error': routes_mod.AUTH_BLOCK_MSG})
+    r = publish_client.post('/autovit/api/accounts/1/publish', json={'vehicle_id': 7})
+    assert r.status_code == 503
+    assert r.headers['Retry-After'] == '240'
+    data = r.get_json()
+    assert data['success'] is False
+    assert data['auth_blocked'] is True
+    assert routes_mod.AUTH_BLOCK_MSG in data['error']
+
+
+def test_publish_non_auth_failure_still_returns_502(publish_client, monkeypatch):
+    """Guard against regressing the existing path: a failure with no
+    `auth_blocked` key must keep returning a plain 502 (no Retry-After)."""
+    _set_user(monkeypatch, AdminUser())
+    _publish_setup(monkeypatch, {'success': False, 'error': 'x'})
+    r = publish_client.post('/autovit/api/accounts/1/publish', json={'vehicle_id': 7})
+    assert r.status_code == 502
+    assert 'Retry-After' not in r.headers

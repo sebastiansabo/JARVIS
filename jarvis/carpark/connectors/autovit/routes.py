@@ -857,6 +857,14 @@ def publish(account_id):
     if result.get('dry_run'):
         return jsonify({'success': True, 'dry_run': True, 'advert': result['advert'],
                         'unmapped': result.get('unmapped', [])})
+    # Task 4: an auth-block (Task 3's `auth_blocked`/`retry_after`) must fail
+    # fast with 503 + Retry-After, BEFORE the generic 502 below — otherwise
+    # the browser waits out DigitalOcean's ~60s gateway timeout on a call
+    # that was never going to succeed, surfacing as a confusing 504.
+    if result.get('auth_blocked'):
+        return jsonify({'success': False, 'error': result.get('error'),
+                        'auth_blocked': True}), 503, {
+            'Retry-After': str(int(result.get('retry_after') or 300))}
     if not result['success']:
         return jsonify({'success': False, 'error': result.get('error')}), 502
 
