@@ -83,6 +83,20 @@ def test_same_day_request_warns_but_is_accepted(app, monkeypatch, logistics_clea
     assert _request_repo.get_active(v['id'])['short_notice'] is True
 
 
+def test_get_delivery_detail_returns_request_blockers_accessories(app, monkeypatch, logistics_cleanup):
+    v = _received_vehicle('AW-DR-GET')
+    client = _client(app, monkeypatch)
+    client.post(f'/api/logistics/vehicles/{v["id"]}/delivery-request',
+                json={'delivery_date': (date.today() + timedelta(days=5)).isoformat(),
+                      'accessories': ['Covorașe']})
+    r = client.get(f'/api/logistics/vehicles/{v["id"]}/delivery')
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body['request'] is not None
+    assert isinstance(body['blockers'], list)
+    assert {a['name'] for a in body['accessories']} == {'Covorașe'}
+
+
 def test_future_request_no_warning(app, monkeypatch, logistics_cleanup):
     v = _received_vehicle('AW-DR-02')
     client = _client(app, monkeypatch)

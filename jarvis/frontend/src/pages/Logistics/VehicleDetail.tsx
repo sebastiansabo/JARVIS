@@ -30,6 +30,7 @@ import {
 import { extractErrorMessage } from './Parc.helpers'
 import { historyEventLabel, formatHistoryDiff } from './VehicleDetail.helpers'
 import ActivitatiTab from './ActivitatiTab'
+import { LivrareTab } from './components/LivrareTab'
 
 // Fișa mașinii — the car's full profile. A Dash-first overview (identity +
 // custody + activity + the editable Costuri/Documente, as drag-to-reorder
@@ -134,6 +135,7 @@ export default function VehicleDetail() {
             <TabsTrigger value="dash">Dash</TabsTrigger>
             <TabsTrigger value="activitati">Activități</TabsTrigger>
             <TabsTrigger value="poze">Poze & Daune</TabsTrigger>
+            <TabsTrigger value="livrare">Livrare</TabsTrigger>
             <TabsTrigger value="istoric">Istoric</TabsTrigger>
           </TabsList>
           {tab === 'dash' && <DashColsSelector cols={cols} onChange={pickCols} />}
@@ -170,6 +172,10 @@ export default function VehicleDetail() {
           <PozeDauneTab
             photos={data.logistics_photos} damages={data.logistics_damages}
             canWrite={can_write} vehicleId={vehicleId} onChanged={invalidate} />
+        </TabsContent>
+
+        <TabsContent value="livrare">
+          <LivrareTab vehicleId={vehicleId} canWrite={can_write} />
         </TabsContent>
 
         <TabsContent value="istoric">

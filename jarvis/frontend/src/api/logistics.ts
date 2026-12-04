@@ -533,6 +533,42 @@ export interface AddCostPayload {
   incurred_on?: string
 }
 
+// ── Flux 01 delivery surface (Task 7-9/11) ──────────────────────────────
+export interface DeliveryRequest {
+  id: number
+  vehicle_id: number
+  delivery_date: string | null
+  short_notice: boolean
+  provisional: boolean
+  status: string
+  warranty_start_date: string | null
+  fiscal_cert_document_id: number | null
+  insurance_document_id: number | null
+}
+
+export interface DeliveryAccessory {
+  id: number
+  name: string
+  status: 'Comandat' | 'Accesoriu nepregătit' | 'În mașină'
+  eta: string | null
+}
+
+/** One readiness blocker (jarvis/logistics/services/readiness.py). */
+export interface ReadinessBlocker {
+  kind: 'reparatie' | 'tehnic' | 'cosmetica' | 'numere' | 'accesoriu' | 'fara_solicitare'
+  label: string
+  owner: string
+  eta: string | null
+  since: string | null
+}
+
+export interface DeliveryDetail {
+  request: DeliveryRequest | null
+  ready: boolean
+  blockers: ReadinessBlocker[]
+  accessories: DeliveryAccessory[]
+}
+
 export const logisticsApi = {
   // `scope` is the tenant switcher: a company id, 'all' (Toate Companiile),
   // or omitted/null -> the backend falls back to current_user's own company
@@ -697,4 +733,20 @@ export const logisticsApi = {
   // genuine vehicle + Recepție task and logs a real event row.
   listIntakeEvents: () => api.get<{ events: IntakeEvent[] }>('/api/logistics/intake/events'),
   simulateIntakeEvent: () => api.post<SimulateIntakeResult>('/api/logistics/intake/simulate'),
+
+  // ── Flux 01 delivery surface ──
+  getDeliveryDetail: (vehicleId: number) =>
+    api.get<DeliveryDetail>(`/api/logistics/vehicles/${vehicleId}/delivery`),
+  createDeliveryRequest: (vehicleId: number, body: { delivery_date: string; sales_user_id?: number; accessories?: string[] }) =>
+    api.post<{ request: DeliveryRequest; warnings: string[] }>(`/api/logistics/vehicles/${vehicleId}/delivery-request`, body),
+  changeDeliveryDate: (vehicleId: number, delivery_date: string, reason?: string) =>
+    api.patch<{ request: DeliveryRequest; warnings: string[] }>(`/api/logistics/vehicles/${vehicleId}/delivery-request/date`, { delivery_date, reason }),
+  setWarranty: (vehicleId: number, warranty_start_date: string) =>
+    api.patch<{ request: DeliveryRequest }>(`/api/logistics/vehicles/${vehicleId}/delivery-request/warranty`, { warranty_start_date }),
+  addAccessories: (vehicleId: number, names: string[]) =>
+    api.post<{ accessories: DeliveryAccessory[] }>(`/api/logistics/vehicles/${vehicleId}/accessories`, { names }),
+  setAccessoryStatus: (accessoryId: number, status: string, eta?: string) =>
+    api.patch<{ accessory: DeliveryAccessory }>(`/api/logistics/accessories/${accessoryId}`, { status, eta }),
+  markReady: (vehicleId: number, position_id: number) =>
+    api.post<{ vehicle: FisaVehicle }>(`/api/logistics/vehicles/${vehicleId}/ready`, { position_id }),
 }

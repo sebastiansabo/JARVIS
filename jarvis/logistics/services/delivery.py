@@ -177,6 +177,19 @@ def convert_provisional_to_firm(vehicle_id: int) -> Optional[Dict[str, Any]]:
     return _request_repo.get_by_id(request['id'])
 
 
+def get_delivery_detail(vehicle_id: int) -> Dict[str, Any]:
+    """Everything the Livrare tab needs (Task 11): the active delivery request
+    (or None), the current readiness blockers, and the accessories list. Pure
+    read."""
+    evaluation = readiness.evaluate(vehicle_id)
+    return {
+        'request': _request_repo.get_active(vehicle_id),
+        'ready': evaluation['ready'],
+        'blockers': evaluation['blockers'],
+        'accessories': _accessory_repo.list_for_vehicle(vehicle_id),
+    }
+
+
 def set_warranty(vehicle_id: int, warranty_start_date, actor: str) -> Dict[str, Any]:
     """Set the warranty start date on the active request (R12, Dispo-only —
     the route enforces the group). The plates date IS this date; there is no

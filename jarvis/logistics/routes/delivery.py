@@ -50,6 +50,22 @@ def _own_vehicle_or_error(vehicle_id):
     return vehicle, None
 
 
+@logistics_bp.route('/api/logistics/vehicles/<int:vehicle_id>/delivery', methods=['GET'])
+@login_required
+@delivery_surface_required
+def get_delivery_detail_route(vehicle_id):
+    """Read the delivery surface for a vehicle (Livrare tab): the active
+    request, the readiness blockers, and the accessories."""
+    _, err = _own_vehicle_or_error(vehicle_id)
+    if err:
+        return err
+    try:
+        return jsonify(delivery_service.get_delivery_detail(vehicle_id)), 200
+    except Exception as e:
+        logger.error('Delivery detail failed (vehicle_id=%s): %s', vehicle_id, e, exc_info=True)
+        return jsonify({'error': 'Internal error'}), 500
+
+
 @logistics_bp.route('/api/logistics/vehicles/<int:vehicle_id>/delivery-request', methods=['POST'])
 @login_required
 @delivery_surface_required
