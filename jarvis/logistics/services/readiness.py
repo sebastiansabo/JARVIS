@@ -14,6 +14,7 @@
 
 No SQL here — all DB access through the Task 1/6 repositories.
 """
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from logistics import flows
@@ -24,8 +25,10 @@ from logistics.flow_steps import (
 from logistics.repositories.accessory_repository import AccessoryRepository
 from logistics.repositories.damage_repository import DamageRepository
 from logistics.repositories.delivery_request_repository import DeliveryRequestRepository
+from logistics.repositories.dispo_status_repository import DispoStatusRepository
 from logistics.repositories.history_repository import HistoryRepository
 from logistics.repositories.location_repository import PositionRepository
+from logistics.repositories.outbound_event_repository import OutboundEventRepository
 from logistics.repositories.task_repository import TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 from logistics.services import notifications
@@ -38,6 +41,10 @@ _PREDARE_BLOCKED = 'Blocat'
 _PREDARE_DELIVERED = 'Predat'
 _HISTORY_READY = 'ready_for_handover'
 _HISTORY_PREDARE_SYNCED = 'predare_synced'
+_HISTORY_DELIVERED = 'delivered_to_client'
+# The outbound event CODE is a literal (like reception's 'Livrat dealer'); the
+# Dispo-table STATUS string it reports is configurable (role 'livrat_client').
+_OUTBOUND_LIVRAT_CLIENT = 'Livrat client'
 
 # kind -> (label, owner group). Labels Romanian with diacritics; mirrored in
 # the frontend blockers panel (Task 11).
@@ -157,6 +164,51 @@ def mark_ready(vehicle_id: int, actor: str, position_id: int) -> Dict[str, Any]:
                     f'este pregătită de predare.',
         )
     return updated
+
+
+def mark_delivered(vehicle_id: int, actor: str) -> Dict[str, Any]:
+    """Flip a car from `Pregătit de predare` to `Predat` (handed to the
+    client) and enqueue a `Livrat client` outbound event for jarvis-alpha to
+    pull — the Predat terminus of the stage board, mirroring reception's
+    `Livrat dealer`. The event CODE is a literal; `payload.dispo_status` is the
+    status an admin mapped to role `livrat_client` (null when none is), so no
+    Dispo status string is hardcoded (Phase-1 invariant). All atomic.
+
+    Raises MoveError('not_ready_for_delivery') unless the car is currently
+    `Pregătit de predare` — only a ready car can be delivered, and the guard
+    makes a repeat call a no-op error rather than a second outbound event."""
+    vehicle_repo = LogisticsVehicleRepository()
+    vehicle = vehicle_repo.get_vehicle_by_id(vehicle_id)
+    if vehicle is None:
+        raise ValueError(f'vehicle {vehicle_id} not found')
+    if vehicle.get('predare') != _PREDARE_READY:
+        raise MoveError('not_ready_for_delivery')
+
+    company_id = vehicle.get('company_id')
+    # Resolved BEFORE the transaction opens (like _confirm_reception's
+    # livrat_dealer status), null when no status is mapped to the role.
+    dispo_status = DispoStatusRepository().get_status_for_role(company_id, 'livrat_client')
+    delivered_at_iso = datetime.now(timezone.utc).isoformat()
+    history_repo = HistoryRepository()
+
+    def _work(cursor):
+        updated = vehicle_repo.update_vehicle(
+            vehicle_id, {'predare': _PREDARE_DELIVERED}, cursor=cursor,
+        )
+        history_repo.record_history(
+            vehicle_id, _HISTORY_DELIVERED, {'predare': _PREDARE_READY},
+            {'predare': _PREDARE_DELIVERED}, actor=actor, company_id=company_id, cursor=cursor,
+        )
+        OutboundEventRepository().enqueue(
+            company_id, vehicle.get('order_ref'), vehicle.get('vin'),
+            _OUTBOUND_LIVRAT_CLIENT,
+            {'vin': vehicle.get('vin'), 'order_ref': vehicle.get('order_ref'),
+             'delivered_at': delivered_at_iso, 'dispo_status': dispo_status},
+            cursor=cursor,
+        )
+        return updated
+
+    return vehicle_repo.execute_many(_work)
 
 
 def sync_predare(vehicle_id: int) -> Optional[Dict[str, Any]]:

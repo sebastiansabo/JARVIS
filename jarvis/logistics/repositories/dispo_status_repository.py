@@ -2,10 +2,12 @@
 
 NO Dispo status string is hardcoded in Parc. jarvis-alpha publishes its
 status catalog (`logistics_dispo_statuses`) and an admin maps statuses to
-the three roles (`logistics_dispo_status_map`): `intrare_flux` (a car enters
+the four roles (`logistics_dispo_status_map`): `intrare_flux` (a car enters
 the flow), `stoc_curtici` (a Curtici-stock mirror row), `livrat_dealer` (the
-status reported back when the car is delivered to the dealer). The
-`Status Dispo` intake rule resolves a payload's role from this map.
+status reported back when the car is delivered to the dealer), and
+`livrat_client` (the status reported back when the car is handed to the client
+— the Predat terminus, Phase 2). The `Status Dispo` intake rule resolves a
+payload's role from this map.
 
 A status that is still mapped to a role but absent from the current catalog
 is never dropped from the map — it is surfaced via `missing_in_dispo` so
@@ -18,13 +20,13 @@ from typing import Any, Dict, List, Optional
 
 from core.base_repository import BaseRepository
 
-# The three roles a Dispo status can play. Fixed vocabulary (a status->role
+# The four roles a Dispo status can play. Fixed vocabulary (a status->role
 # map key), mirrored in the frontend; status values themselves are data.
-DISPO_ROLES = ('intrare_flux', 'stoc_curtici', 'livrat_dealer')
+DISPO_ROLES = ('intrare_flux', 'stoc_curtici', 'livrat_dealer', 'livrat_client')
 # Precedence when one status is (mis)mapped to more than one role: an intake
-# trigger wins over the outbound-only `livrat_dealer`, and entering the flow
-# wins over a stock mirror.
-_ROLE_PRECEDENCE = ('intrare_flux', 'stoc_curtici', 'livrat_dealer')
+# trigger wins over the outbound-only `livrat_dealer`/`livrat_client`, and
+# entering the flow wins over a stock mirror.
+_ROLE_PRECEDENCE = ('intrare_flux', 'stoc_curtici', 'livrat_dealer', 'livrat_client')
 
 
 class DispoStatusRepository(BaseRepository):

@@ -244,6 +244,31 @@ def mark_ready_route(vehicle_id):
         return jsonify({'error': 'Internal error'}), 500
 
 
+@logistics_bp.route('/api/logistics/vehicles/<int:vehicle_id>/delivered', methods=['POST'])
+@login_required
+@logistics_required
+def mark_delivered_route(vehicle_id):
+    """Mark a car `Predat` (handed to the client) and enqueue the
+    `Livrat client` outbound event — the Predat terminus of the stage board.
+    Logistică group only. 400 `not_ready_for_delivery` when the car isn't
+    `Pregătit de predare`."""
+    _, err = _own_vehicle_or_error(vehicle_id)
+    if err:
+        return err
+    if not _group_repo.is_member(getattr(current_user, 'id', None), 'Logistică'):
+        return jsonify({'error': 'Doar grupul Logistică poate marca predat'}), 403
+    try:
+        updated = readiness.mark_delivered(vehicle_id, _actor())
+        return jsonify({'vehicle': updated}), 200
+    except MoveError as e:
+        return jsonify({'error': e.code}), 400
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
+    except Exception as e:
+        logger.error('Mark delivered failed (vehicle_id=%s): %s', vehicle_id, e, exc_info=True)
+        return jsonify({'error': 'Internal error'}), 500
+
+
 @logistics_bp.route('/api/logistics/accessories/<int:accessory_id>', methods=['PATCH'])
 @login_required
 @logistics_required
