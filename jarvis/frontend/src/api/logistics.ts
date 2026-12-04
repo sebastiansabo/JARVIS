@@ -305,6 +305,11 @@ export interface LogisticsUserRow {
   role: string | null
 }
 
+// ── Parc role-groups (D6) — drive notifications + who may close which step ──
+export const PARC_GROUPS = ['Dispo', 'Logistică', 'Vânzări', 'Service'] as const
+export type ParcGroup = typeof PARC_GROUPS[number]
+export interface GroupMember { id: number; user_id: number; name: string | null; email: string | null }
+
 // ── Setări → Checklisturi (one checklist per destinație) ────────────────
 // Mirrors jarvis/logistics/repositories/checklist_repository.py's row
 // shape (logistics_checklists) -- `destinatie` is the fixed 4-value enum
@@ -712,6 +717,12 @@ export const logisticsApi = {
 
   // See jarvis/logistics/routes/users.py -- read-only, company-scoped.
   listUsers: () => api.get<{ users: LogisticsUserRow[] }>('/api/logistics/users'),
+
+  // Parc role-group membership (D6). See jarvis/logistics/routes/users.py.
+  getGroupMembers: (group: ParcGroup) =>
+    api.get<{ members: GroupMember[] }>(`/api/logistics/groups/${encodeURIComponent(group)}/members`),
+  setGroupMembers: (group: ParcGroup, user_ids: number[]) =>
+    api.put<{ members: GroupMember[] }>(`/api/logistics/groups/${encodeURIComponent(group)}/members`, { user_ids }),
 
   // See jarvis/logistics/routes/checklists.py -- company-scoped. `PUT` is
   // an idempotent upsert (full items[] replace, keyed on destinatie).
