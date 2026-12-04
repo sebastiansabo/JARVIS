@@ -42,6 +42,8 @@ export interface ParcVehicleRow {
   /** Worst document-expiry status across the car's documents. */
   doc_alert: 'none' | 'expiring' | 'expired'
   doc_alert_label: string | null
+  /** unticked destination-checklist items (warning-only stage gate). */
+  checklist_remaining: number
 }
 
 export type ParcSortDir = 'asc' | 'desc'
@@ -194,6 +196,9 @@ export interface CreateTaskPayload {
   type: string
   assignee?: string
   due_at?: string
+  /** null/absent = one-time; N = recurring every N days. */
+  recurrence_days?: number
+  status?: string
 }
 
 // Returned task shape is the raw logistics_tasks row (TaskRepository.
@@ -384,6 +389,8 @@ export interface FisaVehicle {
    * "Custodie și predare" card. */
   confirmed_fields?: Record<string, unknown> | null
   updated_at?: string | null
+  /** per-car ticked destination-checklist item labels. */
+  checklist_done?: string[]
 }
 
 export interface FisaHistoryRow {
@@ -402,6 +409,10 @@ export interface FisaTask {
   status: string
   assignee: string | null
   due_at: string | null
+  /** null = one-time; N = recurring every N days (Activități → Recurente). */
+  recurrence_days: number | null
+  /** last logged measurement for a recurrent/îngrijire task, if any. */
+  measured_result?: Record<string, unknown> | null
 }
 
 export interface FisaChecklist {
@@ -481,6 +492,11 @@ export interface VehicleDetail {
   tasks: FisaTask[]
   care: FisaTask[]
   checklist: FisaChecklist | null
+  /** per-car checklist readiness derived against the destination template. */
+  checklist_done: string[]
+  checklist_total: number
+  checklist_remaining: number
+  checklist_complete: boolean
   carpark: FisaCarpark
   logistics_costs: LogisticsCost[]
   logistics_documents: LogisticsDocument[]
@@ -606,6 +622,16 @@ export const logisticsApi = {
   // 403s if vehicle_id doesn't belong to the caller's own company.
   createTask: (payload: CreateTaskPayload) =>
     api.post<{ task: CreatedTask }>('/api/logistics/tasks', payload),
+
+  // Complete a task (Activități → "Efectuat"); for a recurrent task the backend
+  // also rolls the next occurrence. See tasks.py::complete_task_route (403/404).
+  completeTask: (taskId: number, body?: { measured_result?: Record<string, unknown> }) =>
+    api.post<{ completed: CreatedTask; next: CreatedTask | null }>(
+      `/api/logistics/tasks/${taskId}/complete`, body ?? {}),
+
+  // Tick/untick a destination-checklist item for a car. Own-company only.
+  setChecklistItem: (vehicleId: number, label: string, done: boolean) =>
+    api.post<{ ok: boolean }>(`/api/logistics/vehicles/${vehicleId}/checklist`, { label, done }),
 
   // See jarvis/logistics/routes/rules.py -- company-scoped (current_user),
   // same note as listVehicles/getBoard above.
