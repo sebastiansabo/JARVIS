@@ -80,11 +80,17 @@ def create_schema_logistics(conn, cursor):
             -- applied to this vehicle — the stale-event ordering guard.
             last_event_ts BIGINT,
 
+            -- Per-car completion of the destination checklist: the set of
+            -- ticked item labels. The checklist template itself (and its own
+            -- `done` default) lives per company+destinatie in Setări.
+            checklist_done JSONB NOT NULL DEFAULT '[]',
+
             company_id INTEGER,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     ''')
+    cursor.execute("ALTER TABLE logistics_vehicles ADD COLUMN IF NOT EXISTS checklist_done JSONB NOT NULL DEFAULT '[]'")
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lveh_company ON logistics_vehicles(company_id)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lveh_etapa ON logistics_vehicles(etapa_parc)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_lveh_location ON logistics_vehicles(location_id)')

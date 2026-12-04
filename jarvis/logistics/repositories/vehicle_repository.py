@@ -121,6 +121,28 @@ class LogisticsVehicleRepository(BaseRepository):
         """Full vehicle record by id."""
         return self.query_one('SELECT * FROM logistics_vehicles WHERE id = %s', (vehicle_id,))
 
+    def set_checklist_item(self, vehicle_id: int, company_id: int, label: str, done: bool) -> int:
+        """Tick/untick one destination-checklist item for this car (own-company).
+
+        Stores the set of ticked labels in `checklist_done`; an unknown label is
+        tolerated (just added/removed). Returns rows affected (0 = not found /
+        not the caller's car)."""
+        row = self.query_one(
+            'SELECT checklist_done FROM logistics_vehicles WHERE id = %s AND company_id = %s',
+            (vehicle_id, company_id))
+        if row is None:
+            return 0
+        current = row.get('checklist_done') or []
+        labels = {str(x) for x in current}
+        if done:
+            labels.add(label)
+        else:
+            labels.discard(label)
+        return self.execute(
+            'UPDATE logistics_vehicles SET checklist_done = %s, updated_at = CURRENT_TIMESTAMP '
+            'WHERE id = %s AND company_id = %s',
+            (Json(sorted(labels)), vehicle_id, company_id), returning=False)
+
     def create_vehicle(self, data: Dict[str, Any], cursor=None) -> Dict[str, Any]:
         """Insert a new vehicle. Returns the created record.
 

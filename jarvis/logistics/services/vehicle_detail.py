@@ -50,12 +50,25 @@ def build_core_detail(vehicle_id: int) -> Optional[Dict[str, Any]]:
     history = HistoryRepository().list_history_for_vehicle(vehicle_id)
     checklist = _checklist(vehicle.get('company_id'), vehicle.get('destinatie'))
 
+    # Per-car checklist readiness: how many of the destination template's items
+    # this car has ticked. Template items are strings OR {label} dicts; unknown
+    # ticked labels (stale after a template edit) don't count toward progress.
+    done_labels = set(vehicle.get('checklist_done') or [])
+    template_labels = [_item_label(i) for i in (checklist['items'] if checklist else [])]
+    template_labels = [l for l in template_labels if l]
+    checklist_total = len(template_labels)
+    checklist_remaining = sum(1 for l in template_labels if l not in done_labels)
+
     return {
         'vehicle': vehicle,
         'history': history,
         'tasks': tasks,
         'care': [t for t in tasks if t.get('type') == _CARE_TYPE],
         'checklist': checklist,
+        'checklist_done': sorted(done_labels),
+        'checklist_total': checklist_total,
+        'checklist_remaining': checklist_remaining,
+        'checklist_complete': checklist_remaining == 0,
         'logistics_costs': LogisticsCostRepository().list_by_vehicle(vehicle_id),
         'logistics_documents': LogisticsDocumentRepository().list_by_vehicle(vehicle_id),
         'logistics_photos': PhotoRepository().list_by_vehicle(vehicle_id),
@@ -160,6 +173,15 @@ def _position_code(position_id) -> Optional[str]:
         return None
     row = PositionRepository().get_position_by_id(position_id)
     return row['code'] if row else None
+
+
+def _item_label(item) -> Optional[str]:
+    """A checklist item is either a plain label string or a {label, done} dict."""
+    if isinstance(item, str):
+        return item
+    if isinstance(item, dict):
+        return item.get('label')
+    return None
 
 
 def _checklist(company_id, destinatie) -> Optional[Dict[str, Any]]:
