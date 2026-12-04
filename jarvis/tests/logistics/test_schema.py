@@ -100,6 +100,8 @@ _FLUX01_TABLES = [
     'logistics_group_members', 'logistics_dispo_stock',
     'logistics_delivery_requests', 'logistics_delivery_accessories',
     'logistics_outbound_events',
+    # Task 5c — configurable Dispo-status inbound (D1)
+    'logistics_dispo_statuses', 'logistics_dispo_status_map',
 ]
 
 

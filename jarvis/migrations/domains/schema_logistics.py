@@ -484,4 +484,32 @@ def create_schema_logistics(conn, cursor):
     ''')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_loe_company_id ON logistics_outbound_events(company_id, id)')
 
+    # ── Task 5c (D1): configurable Dispo-status inbound. NO Dispo status string
+    # is hardcoded in Parc — jarvis-alpha publishes its status catalog here, and
+    # Setări maps statuses to the three roles (intrare_flux / stoc_curtici /
+    # livrat_dealer). The `Status Dispo` intake rule resolves the role from the
+    # map. ──
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_dispo_statuses (
+            id SERIAL PRIMARY KEY,
+            company_id INTEGER,
+            status VARCHAR(100) NOT NULL,
+            position INTEGER,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (company_id, status)
+        )
+    ''')
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS logistics_dispo_status_map (
+            id SERIAL PRIMARY KEY,
+            company_id INTEGER,
+            role VARCHAR(30) NOT NULL,
+            status VARCHAR(100) NOT NULL,
+            updated_by INTEGER,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE (company_id, role, status)
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_ldsm_company_status ON logistics_dispo_status_map(company_id, status)')
+
     conn.commit()
