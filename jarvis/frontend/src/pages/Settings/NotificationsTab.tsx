@@ -31,6 +31,7 @@ export default function NotificationsTab() {
     from_name: '',
     notify_on_allocation: false,
     global_cc: '',
+    logistics_alert_recipients: '',
     // Smart alerts
     smart_alerts_enabled: true,
     smart_kpi_alerts_enabled: true,
@@ -79,6 +80,7 @@ export default function NotificationsTab() {
         from_name: settings.from_name || '',
         notify_on_allocation: String(settings.notify_on_allocation) === 'true',
         global_cc: settings.global_cc || '',
+        logistics_alert_recipients: settings.logistics_alert_recipients || '',
         smart_alerts_enabled: String(settings.smart_alerts_enabled ?? 'true') === 'true',
         smart_kpi_alerts_enabled: String(settings.smart_kpi_alerts_enabled ?? 'true') === 'true',
         smart_budget_alerts_enabled: String(settings.smart_budget_alerts_enabled ?? 'true') === 'true',
@@ -137,6 +139,7 @@ export default function NotificationsTab() {
       from_name: form.from_name,
       notify_on_allocation: String(form.notify_on_allocation),
       global_cc: form.global_cc,
+      logistics_alert_recipients: form.logistics_alert_recipients,
       smart_alerts_enabled: String(form.smart_alerts_enabled),
       smart_kpi_alerts_enabled: String(form.smart_kpi_alerts_enabled),
       smart_budget_alerts_enabled: String(form.smart_budget_alerts_enabled),
@@ -239,6 +242,17 @@ export default function NotificationsTab() {
           <div className="grid gap-2">
             <Label>Global CC Address</Label>
             <Input value={form.global_cc} onChange={(e) => setForm({ ...form, global_cc: e.target.value })} placeholder="cc@example.com" />
+          </div>
+          <div className="grid gap-2">
+            <Label>Alertă expirare documente — logistică</Label>
+            <Input
+              value={form.logistics_alert_recipients}
+              onChange={(e) => setForm({ ...form, logistics_alert_recipients: e.target.value })}
+              placeholder="email1@exemplu.ro, email2@exemplu.ro"
+            />
+            <p className="text-xs text-muted-foreground">
+              Destinatarii emailului zilnic cu documentele (ITP/RCA…) care expiră în Parc. Separă adresele cu virgulă; gol = alertă oprită.
+            </p>
           </div>
         </CardContent>
       </Card>

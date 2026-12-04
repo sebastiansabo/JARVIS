@@ -11,10 +11,16 @@ from html import escape
 from typing import Any, Dict, List
 
 from logistics.repositories.document_repository import LogisticsDocumentRepository
+from core.notifications.repositories.notification_repository import NotificationRepository
 
 logger = logging.getLogger('jarvis.logistics')
 
 _WARN_DAYS = 30
+
+# Notification-settings key (Settings → Notificări) holding the comma-separated
+# alert recipients. The DB setting is primary so an admin can manage it in-app;
+# the LOGISTICS_ALERT_RECIPIENTS env var is a fallback.
+_RECIPIENTS_SETTING_KEY = 'logistics_alert_recipients'
 
 
 def find_expiring_documents(warn_days: int = _WARN_DAYS) -> Dict[int, List[Dict[str, Any]]]:
@@ -44,12 +50,26 @@ def build_alert_html(docs: List[Dict[str, Any]]) -> str:
     )
 
 
+def _resolve_recipients() -> List[str]:
+    """Alert recipients — the `logistics_alert_recipients` notification setting
+    (managed in Settings → Notificări) first, else the LOGISTICS_ALERT_RECIPIENTS
+    env var. Comma-separated; blanks dropped."""
+    raw = ''
+    try:
+        raw = (NotificationRepository().get_settings() or {}).get(_RECIPIENTS_SETTING_KEY) or ''
+    except Exception:
+        logger.warning('Could not read logistics_alert_recipients setting', exc_info=True)
+    if not raw:
+        raw = os.environ.get('LOGISTICS_ALERT_RECIPIENTS', '')
+    return [r.strip() for r in raw.split(',') if r.strip()]
+
+
 def send_expiry_alerts(warn_days: int = _WARN_DAYS) -> int:
     """Daily job: email each company its expiring documents. Returns the number
     of companies notified. Never raises — a mail failure is logged."""
-    recipients = [r.strip() for r in os.environ.get('LOGISTICS_ALERT_RECIPIENTS', '').split(',') if r.strip()]
+    recipients = _resolve_recipients()
     if not recipients:
-        logger.info('LOGISTICS_ALERT_RECIPIENTS unset — skipping logistics expiry alert')
+        logger.info('No logistics alert recipients configured — skipping expiry alert')
         return 0
     notified = 0
     for company_id, docs in find_expiring_documents(warn_days).items():

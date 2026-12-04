@@ -45,3 +45,27 @@ def test_build_alert_html_lists_documents(require_real_db, logistics_cleanup):
     html = build_alert_html(find_expiring_documents(warn_days=30)[TEST_COMPANY_ID])
     assert 'AW-EXP-2' in html
     assert 'ITP' in html
+
+
+# ── recipient resolution: DB notification setting first, env var fallback ──
+
+def test_resolve_recipients_prefers_db_setting(monkeypatch):
+    from logistics.services import expiry_alerts
+    monkeypatch.setattr(expiry_alerts.NotificationRepository, 'get_settings',
+                        lambda self: {'logistics_alert_recipients': 'a@x.com, b@x.com'})
+    monkeypatch.setenv('LOGISTICS_ALERT_RECIPIENTS', 'ignored@x.com')
+    assert expiry_alerts._resolve_recipients() == ['a@x.com', 'b@x.com']
+
+
+def test_resolve_recipients_falls_back_to_env(monkeypatch):
+    from logistics.services import expiry_alerts
+    monkeypatch.setattr(expiry_alerts.NotificationRepository, 'get_settings', lambda self: {})
+    monkeypatch.setenv('LOGISTICS_ALERT_RECIPIENTS', 'c@x.com')
+    assert expiry_alerts._resolve_recipients() == ['c@x.com']
+
+
+def test_resolve_recipients_empty_when_neither_set(monkeypatch):
+    from logistics.services import expiry_alerts
+    monkeypatch.setattr(expiry_alerts.NotificationRepository, 'get_settings', lambda self: {})
+    monkeypatch.delenv('LOGISTICS_ALERT_RECIPIENTS', raising=False)
+    assert expiry_alerts._resolve_recipients() == []
