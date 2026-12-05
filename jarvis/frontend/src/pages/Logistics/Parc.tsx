@@ -36,6 +36,7 @@ import {
   nextTaskLabel,
   docAlertBadge,
   checklistBadge,
+  deliveryMarkerBadges,
   type ParcFiltersState,
 } from './Parc.helpers'
 
@@ -194,6 +195,19 @@ export function ParcList() {
           </SelectContent>
         </Select>
 
+        <Select
+          value={filters.blocked ? 'blocked' : 'all'}
+          onValueChange={(v) => updateFilters({ blocked: v === 'blocked' })}
+        >
+          <SelectTrigger className="w-full sm:w-48" aria-label="Blocaje de livrare">
+            <SelectValue placeholder="Livrare" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Toate livrările</SelectItem>
+            <SelectItem value="blocked">Cu blocaje de livrare</SelectItem>
+          </SelectContent>
+        </Select>
+
         <Button variant="outline" onClick={handleReset}>Resetează</Button>
       </div>
 
@@ -260,9 +274,14 @@ export function ParcList() {
                     <Badge variant="secondary">{row.etapa_parc}</Badge>
                   </TableCell>
                   <TableCell>
-                    <Badge variant={row.predare === 'Blocat' ? 'destructive' : 'outline'}>
-                      {row.predare}
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Badge variant={row.predare === 'Blocat' ? 'destructive' : 'outline'}>
+                        {row.predare}
+                      </Badge>
+                      {deliveryMarkerBadges(row).map((b) => (
+                        <Badge key={b.label} variant={b.variant}>{b.label}</Badge>
+                      ))}
+                    </div>
                   </TableCell>
                   <TableCell className="font-mono text-xs">{row.vin || '—'}</TableCell>
                   <TableCell className="whitespace-nowrap text-sm text-muted-foreground">

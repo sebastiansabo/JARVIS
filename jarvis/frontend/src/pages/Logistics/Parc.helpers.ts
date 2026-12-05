@@ -12,6 +12,8 @@ export interface ParcFiltersState {
   predare: string
   sort: string
   dir: ParcSortDir
+  /** Task 12: "Cu blocaje de livrare" — only delivery-blocked cars. */
+  blocked: boolean
 }
 
 export const EMPTY_PARC_FILTERS: ParcFiltersState = {
@@ -22,6 +24,7 @@ export const EMPTY_PARC_FILTERS: ParcFiltersState = {
   predare: '',
   sort: '',
   dir: 'asc',
+  blocked: false,
 }
 
 /** Read filters+sort back out of a querystring (e.g. `location.search`,
@@ -37,6 +40,7 @@ export function parseParcFiltersFromSearch(search: string): ParcFiltersState {
     predare: params.get('predare') ?? '',
     sort: params.get('sort') ?? '',
     dir: params.get('dir') === 'desc' ? 'desc' : 'asc',
+    blocked: params.get('blocked') === '1',
   }
 }
 
@@ -55,6 +59,7 @@ export function buildParcSearchParams(filters: ParcFiltersState): URLSearchParam
     params.set('sort', filters.sort)
     if (filters.dir === 'desc') params.set('dir', filters.dir)
   }
+  if (filters.blocked) params.set('blocked', '1')
   return params
 }
 
@@ -71,6 +76,7 @@ export function toListVehiclesFilters(filters: ParcFiltersState): ListVehiclesFi
     result.sort = filters.sort
     result.dir = filters.dir
   }
+  if (filters.blocked) result.blocked = true
   return result
 }
 
@@ -159,4 +165,27 @@ export function checklistBadge(
   if (!remaining || remaining < 1) return null
   const noun = remaining === 1 ? 'rămas' : 'rămase'
   return { label: `Checklist: ${remaining} ${noun}`, variant: 'secondary' }
+}
+
+export interface MarkerBadge {
+  label: string
+  variant: 'destructive' | 'outline'
+}
+
+/** Task 12: delivery markers shown next to the register's Predare badge — an
+ *  "În clarificare" marker for an unmatched reception and a "Reparație" chip
+ *  for an open CMR repair. The predare='Blocat' badge already signals a
+ *  generic block, so these ADD the specific, register-visible reasons without
+ *  re-deriving readiness kinds. Empty array when the car is clean. */
+export function deliveryMarkerBadges(
+  row: Pick<ParcVehicleRow, 'association_status' | 'has_open_cmr_repair'>,
+): MarkerBadge[] {
+  const badges: MarkerBadge[] = []
+  if (row.association_status === 'În clarificare') {
+    badges.push({ label: 'În clarificare', variant: 'outline' })
+  }
+  if (row.has_open_cmr_repair) {
+    badges.push({ label: 'Reparație', variant: 'destructive' })
+  }
+  return badges
 }

@@ -73,11 +73,37 @@ def test_groups_tasks_into_four_columns_with_counts(require_real_db, logistics_c
     assert set(card.keys()) == {
         'id', 'title', 'type', 'vehicle_id', 'vehicle_model', 'order_ref', 'destinatie',
         'location_name', 'position_code', 'assignee', 'due_at',
+        # Task 12: flow step + whether a depended-on step is still open (lock icon).
+        'flow_step', 'dependency_open',
     }
 
     blocat_card = board['Blocat'][0]
     assert blocat_card['title'] == 'Solicită certificatul de conformitate'
     assert blocat_card['type'] == 'Documente'
+
+
+def test_board_card_carries_flow_step_and_dependency_lock(require_real_db, logistics_cleanup):
+    """Task 12: a card exposes its flow_step and a `dependency_open` lock when a
+    step it depends on (cosmetic → tech_check) isn't Finalizat yet."""
+    vrepo = LogisticsVehicleRepository()
+    trepo = TaskRepository()
+    v = vrepo.create_vehicle({'order_ref': 'AW-DEP-1', 'model': 'A4', 'company_id': TEST_COMPANY_ID})
+    trepo.create_task({'vehicle_id': v['id'], 'action': 'tech', 'type': 'Programare',
+                       'status': 'De făcut', 'flow_step': 'tech_check', 'company_id': TEST_COMPANY_ID})
+    trepo.create_task({'vehicle_id': v['id'], 'action': 'cosm', 'type': 'Programare',
+                       'status': 'De făcut', 'flow_step': 'cosmetic', 'depends_on_step': 'tech_check',
+                       'company_id': TEST_COMPANY_ID})
+
+    cards = {c['title']: c for c in trepo.get_board({'company_id': TEST_COMPANY_ID})['De făcut']}
+    assert cards['tech']['flow_step'] == 'tech_check'
+    assert cards['tech']['dependency_open'] is False  # no depends_on_step → never locked
+    assert cards['cosm']['flow_step'] == 'cosmetic'
+    assert cards['cosm']['dependency_open'] is True    # tech_check not Finalizat
+
+    trepo.update_task(cards['tech']['id'], {'status': 'Finalizat'})
+    board2 = trepo.get_board({'company_id': TEST_COMPANY_ID})
+    cosm2 = next(c for c in board2['De făcut'] if c['title'] == 'cosm')
+    assert cosm2['dependency_open'] is False  # dependency closed → unlocked
 
 
 def test_filter_by_assignee_and_search(require_real_db, logistics_cleanup):

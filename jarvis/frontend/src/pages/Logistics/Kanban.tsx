@@ -1,7 +1,7 @@
 import { useMemo, useState, type DragEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { GripVertical, MoreVertical } from 'lucide-react'
+import { GripVertical, MoreVertical, Lock } from 'lucide-react'
 
 import { SearchInput } from '@/components/shared/SearchInput'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -42,6 +42,7 @@ import {
   moveTargets,
   formatLocationBay,
   formatDueTime,
+  flowStepLabel,
   toGetBoardFilters,
   filterBoardByLocation,
   distinctAssignees,
@@ -171,6 +172,12 @@ function KanbanTaskCard({
       <div className="flex items-start justify-between gap-1">
         <div className="flex min-w-0 items-center gap-1 text-muted-foreground">
           <GripVertical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {card.dependency_open && (
+            <Lock
+              className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-500"
+              aria-label="Blocat de un pas anterior"
+            />
+          )}
           <span className="truncate text-sm font-medium text-foreground">{card.title}</span>
         </div>
         <DropdownMenu>
@@ -207,7 +214,12 @@ function KanbanTaskCard({
       </div>
 
       <div className="flex items-center justify-between gap-2 border-t pt-1.5">
-        <TypeBadge type={card.type} />
+        <div className="flex min-w-0 items-center gap-1">
+          <TypeBadge type={card.type} />
+          {flowStepLabel(card.flow_step) && (
+            <Badge variant="secondary" className="shrink-0 text-[10px]">{flowStepLabel(card.flow_step)}</Badge>
+          )}
+        </div>
         <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
           <span className="truncate">{card.assignee || '—'}</span>
           <span className="tabular-nums">{formatDueTime(card.due_at)}</span>

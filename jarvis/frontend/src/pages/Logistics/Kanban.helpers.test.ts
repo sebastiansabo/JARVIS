@@ -34,6 +34,8 @@ const card = (overrides: Partial<KanbanCard>): KanbanCard => ({
   position_code: 'A-01',
   assignee: 'Logistică',
   due_at: '2026-11-27T10:30:00Z',
+  flow_step: null,
+  dependency_open: false,
   ...overrides,
 })
 
@@ -276,5 +278,18 @@ describe('buildMeasuredContext', () => {
     expect(buildMeasuredContext(measuredForm({ value: '  12.4  ', unit: '  V  ' }))).toEqual({
       measured: { value: 12.4, unit: 'V' },
     })
+  })
+})
+
+import { flowStepLabel } from './Kanban.helpers'
+
+describe('flowStepLabel', () => {
+  it('maps known flow steps to RO labels', () => {
+    expect(flowStepLabel('tech_check')).toBe('Verificare tehnică')
+    expect(flowStepLabel('cosmetic')).toBe('Cosmetică')
+  })
+  it('passes an unknown step through, and null → null', () => {
+    expect(flowStepLabel('ceva_nou')).toBe('ceva_nou')
+    expect(flowStepLabel(null)).toBeNull()
   })
 })

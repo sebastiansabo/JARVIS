@@ -2,7 +2,7 @@
 // extracted out of Azi.tsx so it can be unit-tested without mounting React
 // (Azi.helpers.test.ts). No side effects, no API imports -- just plain-object
 // mapping over the already-fetched DashboardSnapshot.
-import type { DashboardTaskCard, KanbanBoardStatus } from '@/api/logistics'
+import type { DashboardFluxCounts, DashboardTaskCard, KanbanBoardStatus } from '@/api/logistics'
 
 // "Agenda zilei" filter tabs per the spec (§4.3) -- deliberately NOT the
 // full KANBAN_STATUSES set: there's no 'Finalizat' tab (a finished task
@@ -79,4 +79,30 @@ export function statusBadgeVariant(
   if (status === 'Blocat') return 'destructive'
   if (status === 'Finalizat') return 'secondary'
   return 'outline'
+}
+
+// ── Task 12: Flux-01 attention cards (second stat-card row) ────────────────
+
+export interface FluxAttentionCard {
+  key: keyof DashboardFluxCounts
+  title: string
+  value: number
+}
+
+/** The four Flux-01 attention counts as ordered stat-card configs. A missing
+ *  `flux` (older snapshot / still loading) yields all-zero cards so the row
+ *  renders without a crash. */
+export function fluxAttentionCards(flux: DashboardFluxCounts | undefined): FluxAttentionCard[] {
+  const f = flux ?? {
+    livrari_2_zile_cu_blocaje: 0,
+    preaviz_scurt: 0,
+    reparatii_cmr_deschise: 0,
+    receptii_in_clarificare: 0,
+  }
+  return [
+    { key: 'livrari_2_zile_cu_blocaje', title: 'Livrări ≤2 zile cu blocaje', value: f.livrari_2_zile_cu_blocaje },
+    { key: 'preaviz_scurt', title: 'Preaviz sub 2 zile', value: f.preaviz_scurt },
+    { key: 'reparatii_cmr_deschise', title: 'Reparații CMR deschise', value: f.reparatii_cmr_deschise },
+    { key: 'receptii_in_clarificare', title: 'Recepții în clarificare', value: f.receptii_in_clarificare },
+  ]
 }

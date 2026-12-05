@@ -6,6 +6,7 @@ import {
   etapaBreakdownRows,
   formatTodayHeading,
   statusBadgeVariant,
+  fluxAttentionCards,
 } from './Azi.helpers'
 import type { DashboardTaskCard } from '@/api/logistics'
 
@@ -92,5 +93,27 @@ describe('statusBadgeVariant', () => {
     expect(statusBadgeVariant('Finalizat')).toBe('secondary')
     expect(statusBadgeVariant('De făcut')).toBe('outline')
     expect(statusBadgeVariant('În lucru')).toBe('outline')
+  })
+})
+
+describe('fluxAttentionCards', () => {
+  it('maps the four flux counts to ordered stat cards', () => {
+    const cards = fluxAttentionCards({
+      livrari_2_zile_cu_blocaje: 3,
+      preaviz_scurt: 1,
+      reparatii_cmr_deschise: 2,
+      receptii_in_clarificare: 4,
+    })
+    expect(cards.map((c) => c.key)).toEqual([
+      'livrari_2_zile_cu_blocaje', 'preaviz_scurt', 'reparatii_cmr_deschise', 'receptii_in_clarificare',
+    ])
+    expect(cards.map((c) => c.value)).toEqual([3, 1, 2, 4])
+    expect(cards.every((c) => c.title.length > 0)).toBe(true)
+  })
+
+  it('renders all-zero cards when flux is missing (older snapshot / loading)', () => {
+    const cards = fluxAttentionCards(undefined)
+    expect(cards).toHaveLength(4)
+    expect(cards.every((c) => c.value === 0)).toBe(true)
   })
 })

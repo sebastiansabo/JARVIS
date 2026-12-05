@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ListChecks, Warehouse, CalendarClock, AlertTriangle, PlayCircle } from 'lucide-react'
+import { ListChecks, Warehouse, CalendarClock, AlertTriangle, PlayCircle, Truck } from 'lucide-react'
 
 import { StatCard } from '@/components/shared/StatCard'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -18,6 +18,7 @@ import {
   etapaBreakdownRows,
   formatTodayHeading,
   statusBadgeVariant,
+  fluxAttentionCards,
   type AgendaFilterTab,
 } from './Azi.helpers'
 
@@ -158,6 +159,18 @@ export function Azi() {
           icon={<AlertTriangle />}
           isLoading={isPending}
         />
+      </div>
+
+      {/* Task 12: Flux-01 attention counts. */}
+      <div>
+        <h3 className="mb-2 flex items-center gap-1.5 text-sm font-medium text-muted-foreground">
+          <Truck className="h-4 w-4" /> Flux livrare
+        </h3>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {fluxAttentionCards(data?.flux).map((card) => (
+            <StatCard key={card.key} title={card.title} value={card.value} isLoading={isPending} />
+          ))}
+        </div>
       </div>
 
       {isPending ? (

@@ -189,7 +189,17 @@ class TaskRepository(BaseRepository):
                 t.id, t.action AS title, t.type, t.status,
                 v.id AS vehicle_id, v.model AS vehicle_model, v.order_ref, v.destinatie,
                 l.name AS location_name, p.code AS position_code,
-                t.assignee, t.due_at
+                t.assignee, t.due_at,
+                t.flow_step,
+                -- Task 12 lock icon: a step is "locked" while the step it
+                -- depends on (cosmetic → tech_check) has an unfinished task on
+                -- the same vehicle. NULL depends_on_step → never locked.
+                (t.depends_on_step IS NOT NULL AND EXISTS(
+                    SELECT 1 FROM logistics_tasks dep
+                    WHERE dep.vehicle_id = t.vehicle_id
+                      AND dep.flow_step = t.depends_on_step
+                      AND dep.status <> 'Finalizat'
+                )) AS dependency_open
             FROM logistics_tasks t
             JOIN logistics_vehicles v ON t.vehicle_id = v.id
             LEFT JOIN logistics_locations l ON v.location_id = l.id

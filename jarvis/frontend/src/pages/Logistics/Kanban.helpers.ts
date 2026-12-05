@@ -264,3 +264,19 @@ export function buildMeasuredContext(form: MeasuredFormState): MoveTaskContext {
     },
   }
 }
+
+// Task 12: RO labels for the Flux-01 flow steps shown on a card (the raw
+// step keys are internal). Unknown steps fall through to the raw value.
+export const FLOW_STEP_LABELS: Record<string, string> = {
+  tech_check: 'Verificare tehnică',
+  cosmetic: 'Cosmetică',
+  plates: 'Numere',
+  accessories_check: 'Accesorii',
+  damage_repair: 'Reparație daună',
+  damage_claim: 'Dosar daună',
+}
+
+export function flowStepLabel(flowStep: string | null): string | null {
+  if (!flowStep) return null
+  return FLOW_STEP_LABELS[flowStep] ?? flowStep
+}

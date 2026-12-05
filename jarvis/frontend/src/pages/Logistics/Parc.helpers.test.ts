@@ -7,6 +7,7 @@ import {
   nextSort,
   distinctLocationOptions,
   extractErrorMessage,
+  deliveryMarkerBadges,
   type ParcFiltersState,
 } from './Parc.helpers'
 import type { ParcVehicleRow } from '@/api/logistics'
@@ -22,7 +23,14 @@ describe('parseParcFiltersFromSearch', () => {
       predare: 'Blocat',
       sort: 'comanda',
       dir: 'desc',
+      blocked: false,
     })
+  })
+
+  it('reads the blocked flag from ?blocked=1', () => {
+    expect(parseParcFiltersFromSearch('?blocked=1').blocked).toBe(true)
+    expect(parseParcFiltersFromSearch('?blocked=0').blocked).toBe(false)
+    expect(parseParcFiltersFromSearch('').blocked).toBe(false)
   })
 
   it('falls back to EMPTY_PARC_FILTERS-equivalent values for an empty querystring', () => {
@@ -39,7 +47,7 @@ describe('buildParcSearchParams', () => {
   it('round-trips through parseParcFiltersFromSearch', () => {
     const filters: ParcFiltersState = {
       q: 'VIN123', location_id: '7', destinatie: 'AAP', etapa: 'Expunere',
-      predare: 'Predat', sort: 'vehicul', dir: 'desc',
+      predare: 'Predat', sort: 'vehicul', dir: 'desc', blocked: true,
     }
     const roundTripped = parseParcFiltersFromSearch(`?${buildParcSearchParams(filters).toString()}`)
     expect(roundTripped).toEqual(filters)
@@ -89,7 +97,10 @@ describe('distinctLocationOptions', () => {
   const row = (overrides: Partial<ParcVehicleRow>): ParcVehicleRow => ({
     id: 1, vehicul: 'Audi A4', comanda: 'AW-1', locatie: 'Rampă Nord', pozitie: 'A-01',
     destinatie: 'Intern', etapa_parc: 'În stoc', predare: 'În așteptare', vin: null,
-    location_id: 1, position_id: 1, ...overrides,
+    location_id: 1, position_id: 1,
+    next_task: null, doc_alert: 'none', doc_alert_label: null, checklist_remaining: 0,
+    association_status: 'Asociat', has_open_cmr_repair: false, delivery_blocked: false,
+    ...overrides,
   })
 
   it('dedupes by location_id and sorts by name', () => {
@@ -163,5 +174,26 @@ describe('docAlertBadge', () => {
   it('falls back to the generic label when none is given', () => {
     expect(docAlertBadge('expired', null)?.label).toBe('Document expirat')
     expect(docAlertBadge('expired', '  ')?.label).toBe('Document expirat')
+  })
+})
+
+describe('deliveryMarkerBadges', () => {
+  it('flags an unmatched reception with an "În clarificare" marker', () => {
+    const badges = deliveryMarkerBadges({ association_status: 'În clarificare', has_open_cmr_repair: false })
+    expect(badges).toEqual([{ label: 'În clarificare', variant: 'outline' }])
+  })
+
+  it('flags an open CMR repair with a destructive "Reparație" chip', () => {
+    const badges = deliveryMarkerBadges({ association_status: 'Asociat', has_open_cmr_repair: true })
+    expect(badges).toEqual([{ label: 'Reparație', variant: 'destructive' }])
+  })
+
+  it('returns both when a clarification reception also has an open repair', () => {
+    const badges = deliveryMarkerBadges({ association_status: 'În clarificare', has_open_cmr_repair: true })
+    expect(badges.map((b) => b.label)).toEqual(['În clarificare', 'Reparație'])
+  })
+
+  it('returns nothing for a clean, associated car', () => {
+    expect(deliveryMarkerBadges({ association_status: 'Asociat', has_open_cmr_repair: false })).toEqual([])
   })
 })

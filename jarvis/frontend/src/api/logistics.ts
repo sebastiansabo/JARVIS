@@ -44,6 +44,12 @@ export interface ParcVehicleRow {
   doc_alert_label: string | null
   /** unticked destination-checklist items (warning-only stage gate). */
   checklist_remaining: number
+  /** Task 12: 'Asociat' or 'În clarificare' (unmatched reception marker). */
+  association_status: string
+  /** Task 12: a CMR repair is still open on this car. */
+  has_open_cmr_repair: boolean
+  /** Task 12: blocked for delivery (predare 'Blocat' OR an open CMR repair). */
+  delivery_blocked: boolean
 }
 
 export type ParcSortDir = 'asc' | 'desc'
@@ -67,6 +73,8 @@ export interface ListVehiclesFilters {
   predare?: string
   sort?: ParcSortColumn | string
   dir?: ParcSortDir
+  /** Task 12: only cars blocked for delivery ("Cu blocaje de livrare"). */
+  blocked?: boolean
 }
 
 // ── Kanban board (GET /api/logistics/board) ─────────────────────────────
@@ -88,6 +96,10 @@ export interface KanbanCard {
   position_code: string | null
   assignee: string | null
   due_at: string | null
+  /** Task 12: the card's Flux-01 flow step (null for generic tasks). */
+  flow_step: string | null
+  /** Task 12: a step this card depends on is still open → show a lock. */
+  dependency_open: boolean
 }
 
 export type KanbanBoardStatus = 'De făcut' | 'În lucru' | 'Blocat' | 'Finalizat'
@@ -170,6 +182,14 @@ export interface DashboardTaskCard {
   due_at: string | null
 }
 
+/** Task 12: Flux-01 attention counts shown as a second stat-card row. */
+export interface DashboardFluxCounts {
+  receptii_in_clarificare: number
+  reparatii_cmr_deschise: number
+  preaviz_scurt: number
+  livrari_2_zile_cu_blocaje: number
+}
+
 export interface DashboardSnapshot {
   activitati_azi: DashboardTaskCard[]
   masini_in_custodie: number
@@ -178,6 +198,7 @@ export interface DashboardSnapshot {
   situatia_parcului: Record<string, number>
   agenda: DashboardTaskCard[]
   activitate_in_lucru: DashboardTaskCard | null
+  flux: DashboardFluxCounts
 }
 
 // ── Calendar (GET /api/logistics/calendar) ──────────────────────────────
@@ -643,6 +664,7 @@ export const logisticsApi = {
     if (filters.predare) params.predare = filters.predare
     if (filters.sort) params.sort = filters.sort
     if (filters.dir) params.dir = filters.dir
+    if (filters.blocked) params.blocked = '1'
     return api.get<{ vehicles: ParcVehicleRow[] }>('/api/logistics/vehicles', withScope(params, scope))
   },
 
