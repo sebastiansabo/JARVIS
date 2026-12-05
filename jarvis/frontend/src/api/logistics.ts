@@ -573,6 +573,46 @@ export interface AddCostPayload {
   incurred_on?: string
 }
 
+// ── Yard reception lookup (Task 10) ─────────────────────────────────────
+// GET /api/logistics/reception/lookup?vin= → one of four outcomes (own
+// company). See jarvis/logistics/routes/reception.py.
+export type ReceptionMatch = 'tranzit' | 'parc' | 'curtici' | 'none'
+
+export interface ReceptionLookupVehicle {
+  id: number
+  order_ref: string
+  vin: string | null
+  model: string | null
+  destinatie: string | null
+  etapa_parc: string
+  association_status: string
+}
+
+export interface ReceptionLookupTask {
+  id: number
+  action: string
+  type: string
+  status: string
+  assignee: string | null
+  due_at: string | null
+  flow_step: string | null
+}
+
+export interface ReceptionLookupDispo {
+  vin: string
+  order_ref: string | null
+  model: string | null
+  dispo_status: string | null
+  sales_advisor_name: string | null
+}
+
+export interface ReceptionLookupResult {
+  match: ReceptionMatch
+  vehicle?: ReceptionLookupVehicle
+  task?: ReceptionLookupTask | null
+  dispo?: ReceptionLookupDispo
+}
+
 // ── Flux 01 delivery surface (Task 7-9/11) ──────────────────────────────
 export interface DeliveryRequest {
   id: number
@@ -846,6 +886,15 @@ export const logisticsApi = {
     api.patch<{ accessory: DeliveryAccessory }>(`/api/logistics/accessories/${accessoryId}`, { status, eta }),
   markReady: (vehicleId: number, position_id: number) =>
     api.post<{ vehicle: FisaVehicle }>(`/api/logistics/vehicles/${vehicleId}/ready`, { position_id }),
+
+  // ── Yard reception lookup (Task 10) ──
+  // See jarvis/logistics/routes/reception.py — own-company; the VIN is
+  // normalized/uppercased server-side too.
+  getReceptionLookup: (vin: string) =>
+    api.get<ReceptionLookupResult>('/api/logistics/reception/lookup', { vin }),
+  createUnmatchedReception: (vin: string, note?: string) =>
+    api.post<{ vehicle: ReceptionLookupVehicle; task: ReceptionLookupTask; created: boolean }>(
+      '/api/logistics/reception/unmatched', { vin, note }),
 
   // ── Stage board (Phase 2) ──
   // The derived 6-column process board. Same tenant-scope note as

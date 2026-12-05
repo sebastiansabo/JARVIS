@@ -1,7 +1,7 @@
 import { useMemo, useState, type DragEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
-import { GripVertical, MoreVertical, Lock } from 'lucide-react'
+import { GripVertical, MoreVertical, Lock, ScanLine } from 'lucide-react'
 
 import { SearchInput } from '@/components/shared/SearchInput'
 import { EmptyState } from '@/components/shared/EmptyState'
@@ -58,6 +58,7 @@ import {
 import { extractErrorMessage } from './Parc.helpers'
 import { ConfirmReceptionDialog, type PendingReception } from './components/ConfirmReceptionDialog'
 import { MeasuredResultDialog, type PendingMeasured } from './components/MeasuredResultDialog'
+import { ReceptionLookup } from './components/ReceptionLookup'
 
 /** The card + target status currently pending the "Blocat" dialog's
  * Responsabil/Următoarea acțiune input -- null when the dialog is closed. */
@@ -370,6 +371,9 @@ export function ParcBoard() {
   const [pendingMeasured, setPendingMeasured] = useState<PendingMeasured | null>(null)
   const [measuredForm, setMeasuredForm] = useState<MeasuredFormState>(EMPTY_MEASURED_FORM)
 
+  // Yard reception lookup (Task 10) — scan/type a VIN to open its reception.
+  const [receptionOpen, setReceptionOpen] = useState(false)
+
   const moveMutation = useMutation({
     mutationFn: ({ card, toStatus, ctx }: {
       card: KanbanCard
@@ -533,6 +537,9 @@ export function ParcBoard() {
         </Select>
 
         <Button variant="outline" onClick={handleReset}>Resetează</Button>
+        <Button className="gap-1" onClick={() => setReceptionOpen(true)}>
+          <ScanLine className="h-4 w-4" /> Recepție
+        </Button>
       </div>
 
       {error ? (
@@ -590,6 +597,8 @@ export function ParcBoard() {
         onCancel={handleMeasuredCancel}
         onConfirm={handleMeasuredConfirm}
       />
+
+      <ReceptionLookup open={receptionOpen} onOpenChange={setReceptionOpen} />
     </div>
   )
 }
