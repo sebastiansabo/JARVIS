@@ -74,6 +74,10 @@ class User(UserMixin):
         # as can_access_carpark for every role (see schema_logistics.py's
         # backfill); no independent Setări → Roluri control yet.
         self.can_access_logistics = user_data.get('can_access_logistics', False)
+        # Flux 01 D7: a Sales-only opt-in that opens ONLY the delivery surface
+        # (request/date/accessories/documents), never the rest of Parc. Off by
+        # default; honoured by logistics' delivery_surface_required decorator.
+        self.can_request_delivery = user_data.get('can_request_delivery', False)
 
         # Buyback permissions
         self.can_access_buyback = user_data.get('can_access_buyback', False)

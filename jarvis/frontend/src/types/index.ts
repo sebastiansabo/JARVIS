@@ -44,6 +44,8 @@ export interface User {
   can_access_carpark_mobile: boolean
   can_view_carpark_finance: boolean
   can_access_logistics: boolean
+  // Flux 01 D7: Sales-only opt-in that opens ONLY the delivery surface.
+  can_request_delivery?: boolean
   can_access_service: boolean
   can_access_ticketing: boolean
   can_access_controlling: boolean

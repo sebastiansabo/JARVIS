@@ -76,6 +76,7 @@ const TestDriveReturn = lazy(() => import('./pages/FoiParcurs/TestDriveReturn'))
 const ServiceCatalog = lazy(() => import('./pages/Service/Catalog'))
 const ParcWorkspace = lazy(() => import('./pages/Logistics/ParcWorkspace'))
 const ParcVehicleDetail = lazy(() => import('./pages/Logistics/VehicleDetail'))
+const LivrareSurface = lazy(() => import('./pages/Logistics/LivrareSurface'))
 const Hub = lazy(() => import('./pages/Hub'))
 const HappyBoard = lazy(() => import('./pages/HappyBoard'))
 const HappyTransparency = lazy(() => import('./pages/Happy/Transparency'))
@@ -126,6 +127,19 @@ function Guard({ flag, children }: { flag: keyof User; children: React.ReactNode
 
   if (isLoading) return <PageLoader />
   if (!user?.[flag]) return <AccessDenied />
+
+  return <>{children}</>
+}
+
+/** Gate by ANY of several top-level flags — the route opens if the user holds
+ * at least one. Used by the Flux-01 delivery surface (D7): reachable by a full
+ * logistics user OR a Sales user with only can_request_delivery. */
+function GuardAny({ flags, children }: { flags: (keyof User)[]; children: React.ReactNode }) {
+  const user = useAuthStore((s) => s.user)
+  const isLoading = useAuthStore((s) => s.isLoading)
+
+  if (isLoading) return <PageLoader />
+  if (!flags.some((flag) => user?.[flag])) return <AccessDenied />
 
   return <>{children}</>
 }
@@ -299,6 +313,10 @@ export default function App() {
             can_access_carpark for every role (see schema_logistics.py). */}
         <Route path="service/parc" element={<Guard flag="can_access_logistics"><SuspensePage><ParcWorkspace /></SuspensePage></Guard>} />
         <Route path="service/parc/:id" element={<Guard flag="can_access_logistics"><SuspensePage><ParcVehicleDetail /></SuspensePage></Guard>} />
+        {/* Flux 01 D7: the Sales-only delivery surface — reachable with
+            can_access_logistics OR can_request_delivery, and nothing else of Parc. */}
+        <Route path="livrare" element={<GuardAny flags={['can_access_logistics', 'can_request_delivery']}><SuspensePage><LivrareSurface /></SuspensePage></GuardAny>} />
+        <Route path="livrare/:id" element={<GuardAny flags={['can_access_logistics', 'can_request_delivery']}><SuspensePage><LivrareSurface /></SuspensePage></GuardAny>} />
 
         {/* Old logistics URLs -- redirect so stale links/bookmarks don't 404. */}
         <Route path="logistics" element={<Navigate to="/app/service/parc" replace />} />

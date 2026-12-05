@@ -29,6 +29,7 @@ class UserRepository(BaseRepository):
                    r.can_access_carpark, r.can_edit_carpark, r.can_delete_carpark,
                    r.can_access_carpark_mobile, r.can_view_carpark_finance,
                    r.can_access_logistics,
+                   r.can_request_delivery,
                    r.can_access_buyback,
                    c.id as company_id
             FROM users u
@@ -57,6 +58,7 @@ class UserRepository(BaseRepository):
                    r.can_access_carpark, r.can_edit_carpark, r.can_delete_carpark,
                    r.can_access_carpark_mobile, r.can_view_carpark_finance,
                    r.can_access_logistics,
+                   r.can_request_delivery,
                    r.can_access_buyback,
                    c.id as company_id
             FROM users u
@@ -151,6 +153,7 @@ class UserRepository(BaseRepository):
                    r.can_access_carpark, r.can_edit_carpark, r.can_delete_carpark,
                    r.can_access_carpark_mobile, r.can_view_carpark_finance,
                    r.can_access_logistics,
+                   r.can_request_delivery,
                    r.can_access_buyback,
                    c.id as company_id
             FROM users u

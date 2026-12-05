@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { LayoutDashboard, Bot, Calculator, Users, Landmark, FileText, Settings, LogOut, UserCircle, PanelLeftClose, PanelLeft, ChevronDown, ChevronRight, ClipboardCheck, Megaphone, Scale, TrendingUp, Contact, FolderOpen, Award, CalendarDays, CalendarClock, Building2, Network, MapPin, PartyPopper, ClipboardList, Car, DollarSign, Tag, BarChart3, Receipt, Headset, MoreHorizontal, GraduationCap, Wrench, Activity, Ticket, Home, MessageSquare, Target, LayoutGrid, Coins, ArrowLeftRight, Warehouse } from 'lucide-react'
+import { LayoutDashboard, Bot, Calculator, Users, Landmark, FileText, Settings, LogOut, UserCircle, PanelLeftClose, PanelLeft, ChevronDown, ChevronRight, ClipboardCheck, Megaphone, Scale, TrendingUp, Contact, FolderOpen, Award, CalendarDays, CalendarClock, Building2, Network, MapPin, PartyPopper, ClipboardList, Car, DollarSign, Tag, BarChart3, Receipt, Headset, MoreHorizontal, GraduationCap, Wrench, Activity, Ticket, Home, MessageSquare, Target, LayoutGrid, Coins, ArrowLeftRight, Warehouse, Truck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/hooks/useAuth'
 import { ThemeToggle } from './ThemeToggle'
@@ -128,6 +128,13 @@ const navItemsDef: NavItem[] = [
       // to the same value as can_access_carpark for every role).
       { path: '/app/service/parc', label: 'Parc', icon: Warehouse, permission: 'can_access_logistics' },
     ],
+  },
+  {
+    // Flux 01 D7: the Sales-only delivery surface. Top-level (NOT under the
+    // Service group, whose can_access_service gate a Sales-only user lacks),
+    // shown only to users holding the opt-in can_request_delivery flag. Opens
+    // only the per-vehicle delivery surface — never the rest of Parc.
+    path: '/app/livrare', label: 'Livrare', icon: Truck, permission: 'can_request_delivery',
   },
   {
     path: '/app/others',

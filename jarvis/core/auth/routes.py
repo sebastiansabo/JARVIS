@@ -429,6 +429,9 @@ def api_current_user():
                 # schema_logistics.py's backfill keeps mirrored to
                 # can_access_carpark (see models.py/schema_logistics.py).
                 'can_access_logistics':  _access('logistics',    'can_access_logistics'),
+                # Flux 01 D7 Sales-only delivery-surface opt-in (role column; no
+                # v2 module). Never grants the rest of Parc.
+                'can_request_delivery':  getattr(current_user, 'can_request_delivery', False),
                 # Courtesy-car ("Mașini de curtoazie") Hub tile — its own matrix
                 # module. Its v2 grants are seeded to mirror each role's CarPark
                 # grant (see _seed_sidebar_permissions_v2), so no role loses the
