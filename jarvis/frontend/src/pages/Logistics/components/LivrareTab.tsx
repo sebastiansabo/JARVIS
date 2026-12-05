@@ -10,10 +10,13 @@ import { Card } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { Skeleton } from '@/components/ui/skeleton'
 import { EmptyState } from '@/components/shared/EmptyState'
 import { logisticsApi, type ReadinessBlocker } from '@/api/logistics'
 import { extractErrorMessage } from '../Parc.helpers'
+import { isDeliveryDateValid, parseAccessoriesInput } from './LivrareTab.helpers'
 
 const ACCESSORY_TONE: Record<string, string> = {
   'În mașină': 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400',
@@ -30,6 +33,8 @@ function fmtDate(v: string | null | undefined): string {
 export function LivrareTab({ vehicleId, canWrite }: { vehicleId: number; canWrite: boolean }) {
   const queryClient = useQueryClient()
   const [positionId, setPositionId] = useState('')
+  const [reqDate, setReqDate] = useState('')
+  const [reqAccessories, setReqAccessories] = useState('')
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ['logistics', 'delivery', vehicleId],
@@ -48,6 +53,25 @@ export function LivrareTab({ vehicleId, canWrite }: { vehicleId: number; canWrit
     onError: (e) => toast.error(extractErrorMessage(e)),
   })
 
+  // D7: Sales requests delivery preparation. A sub-2-day date is accepted with
+  // a warning (never rejected); the warning rides back in `warnings`.
+  const createRequest = useMutation({
+    mutationFn: () => logisticsApi.createDeliveryRequest(vehicleId, {
+      delivery_date: reqDate,
+      accessories: parseAccessoriesInput(reqAccessories),
+    }),
+    onSuccess: (res) => {
+      if (res.warnings?.includes('delivery_notice_short')) {
+        toast.warning('Solicitare înregistrată — preaviz sub 2 zile (acceptată cu avertizare).')
+      } else {
+        toast.success('Solicitare de livrare înregistrată.')
+      }
+      setReqDate(''); setReqAccessories('')
+      invalidate()
+    },
+    onError: (e) => toast.error(extractErrorMessage(e)),
+  })
+
   if (isLoading) return <Skeleton className="h-96 w-full" />
   if (isError || !data) return <EmptyState title="Livrarea nu a putut fi încărcată" description="Încearcă din nou." />
 
@@ -62,7 +86,31 @@ export function LivrareTab({ vehicleId, canWrite }: { vehicleId: number; canWrit
           {request?.provisional && <Badge variant="outline" className="text-amber-600">Provizorie</Badge>}
         </div>
         {!request ? (
-          <p className="text-sm text-muted-foreground">Nu există încă o solicitare de livrare.</p>
+          canWrite ? (
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                Nu există încă o solicitare de livrare. Programează pregătirea pentru client.
+              </p>
+              <div className="space-y-1.5">
+                <Label htmlFor="req-date">Dată livrare dorită</Label>
+                <Input id="req-date" type="date" value={reqDate} onChange={(e) => setReqDate(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="req-acc">Accesorii comandate (opțional, unul pe linie)</Label>
+                <Textarea id="req-acc" rows={2} value={reqAccessories}
+                  onChange={(e) => setReqAccessories(e.target.value)}
+                  placeholder="Covorașe&#10;Set roți iarnă" />
+              </div>
+              <Button
+                disabled={!isDeliveryDateValid(reqDate) || createRequest.isPending}
+                onClick={() => createRequest.mutate()}
+              >
+                {createRequest.isPending ? 'Se trimite…' : 'Solicită livrarea'}
+              </Button>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">Nu există încă o solicitare de livrare.</p>
+          )
         ) : (
           <div className="space-y-2 text-sm">
             <Row label="Dată livrare" value={fmtDate(request.delivery_date)} />
