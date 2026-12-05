@@ -58,6 +58,19 @@ _VEHICLE_SORT_COLUMNS = {
     'vin': 'v.vin',
 }
 
+# Task 12: an open CMR repair blocks delivery. Inlined (mirrors
+# DamageRepository.has_open_cmr_repair's literals) so the register row can flag
+# it in the one list query — no per-row readiness call. A car is "blocked for
+# delivery" when its predare was synced to 'Blocat' (an active request with an
+# open readiness blocker) OR a CMR repair is still open (blocks even with no
+# request yet). The specific blocker KINDS stay on the Fișă/stage board, which
+# reuse readiness.evaluate (Review Focus: readiness computed in one place).
+_OPEN_CMR_REPAIR_EXISTS = (
+    "EXISTS(SELECT 1 FROM logistics_vehicle_damages d "
+    "WHERE d.vehicle_id = v.id AND d.source = 'Daună CMR' AND d.repair_status = 'Deschisă')"
+)
+_DELIVERY_BLOCKED_SQL = f"(v.predare = 'Blocat' OR {_OPEN_CMR_REPAIR_EXISTS})"
+
 
 class LogisticsVehicleRepository(BaseRepository):
     """Data access for logistics_vehicles.
@@ -286,6 +299,10 @@ class LogisticsVehicleRepository(BaseRepository):
             where.append('v.predare = %s')
             params.append(predare)
 
+        # Task 12: "Cu blocaje de livrare" filter — only cars blocked for delivery.
+        if filters.get('blocked'):
+            where.append(_DELIVERY_BLOCKED_SQL)
+
         sort_col = _VEHICLE_SORT_COLUMNS.get(filters.get('sort'))
         if sort_col is None:
             order_clause = 'v.id ASC'
@@ -299,6 +316,9 @@ class LogisticsVehicleRepository(BaseRepository):
                 l.name AS locatie, p.code AS pozitie,
                 v.destinatie, v.etapa_parc, v.predare, v.vin,
                 v.location_id, v.position_id,
+                v.association_status,
+                {_OPEN_CMR_REPAIR_EXISTS} AS has_open_cmr_repair,
+                {_DELIVERY_BLOCKED_SQL} AS delivery_blocked,
                 (SELECT json_build_object('action', t.action, 'due_at', t.due_at)
                    FROM logistics_tasks t
                    WHERE t.vehicle_id = v.id AND t.status <> 'Finalizat'

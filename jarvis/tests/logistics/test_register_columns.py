@@ -13,13 +13,24 @@ from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 from logistics.repositories.task_repository import TaskRepository  # noqa: E402
 from logistics.repositories.document_repository import LogisticsDocumentRepository  # noqa: E402
 from logistics.repositories.checklist_repository import ChecklistRepository  # noqa: E402
+from logistics.repositories.damage_repository import DamageRepository  # noqa: E402
 
-from .conftest import TEST_COMPANY_ID  # noqa: E402
+from .conftest import TEST_COMPANY_ID, get_cursor, get_db, release_db  # noqa: E402
 
 
 def _row_for(order_ref):
     rows = LogisticsVehicleRepository().list_vehicles({'company_id': TEST_COMPANY_ID})
     return next(r for r in rows if r['comanda'] == order_ref)
+
+
+def _set_predare(vehicle_id, predare):
+    conn = get_db()
+    try:
+        cur = get_cursor(conn)
+        cur.execute('UPDATE logistics_vehicles SET predare = %s WHERE id = %s', (predare, vehicle_id))
+        conn.commit()
+    finally:
+        release_db(conn)
 
 
 def test_next_task_and_doc_alert_expired(require_real_db, logistics_cleanup):
@@ -67,3 +78,47 @@ def test_register_checklist_remaining(require_real_db, logistics_cleanup):
     # no destinație (no template) → nothing outstanding
     vrepo.create_vehicle({'order_ref': 'AW-CLR-2', 'model': 'A4', 'company_id': TEST_COMPANY_ID})
     assert _row_for('AW-CLR-2')['checklist_remaining'] == 0
+
+
+# ── Task 12: delivery-blocker + association marker on the register row ───────
+
+def test_register_exposes_association_status_and_delivery_blocked(require_real_db, logistics_cleanup):
+    vrepo = LogisticsVehicleRepository()
+    clean = vrepo.create_vehicle({'order_ref': 'AW-REG-CLEAN', 'model': 'A4',
+                                  'company_id': TEST_COMPANY_ID, 'etapa_parc': 'În pregătire'})
+    assert clean  # a plain received car: not blocked, no repair, Asociat
+    assert _row_for('AW-REG-CLEAN')['association_status'] == 'Asociat'
+    assert _row_for('AW-REG-CLEAN')['delivery_blocked'] is False
+    assert _row_for('AW-REG-CLEAN')['has_open_cmr_repair'] is False
+
+    clar = vrepo.create_vehicle({'order_ref': 'AW-REG-CLAR', 'model': 'A4',
+                                 'company_id': TEST_COMPANY_ID, 'etapa_parc': 'În pregătire',
+                                 'association_status': 'În clarificare'})
+    assert _row_for('AW-REG-CLAR')['association_status'] == 'În clarificare'
+
+    dmg = vrepo.create_vehicle({'order_ref': 'AW-REG-DMG', 'model': 'A4',
+                                'company_id': TEST_COMPANY_ID, 'etapa_parc': 'În pregătire'})
+    DamageRepository().create({'vehicle_id': dmg['id'], 'company_id': TEST_COMPANY_ID,
+                               'zone': 'x', 'source': 'Daună CMR', 'repair_status': 'Deschisă'})
+    assert _row_for('AW-REG-DMG')['has_open_cmr_repair'] is True
+    assert _row_for('AW-REG-DMG')['delivery_blocked'] is True  # open repair blocks
+
+    blk = vrepo.create_vehicle({'order_ref': 'AW-REG-BLK', 'model': 'A4',
+                                'company_id': TEST_COMPANY_ID, 'etapa_parc': 'În pregătire'})
+    _set_predare(blk['id'], 'Blocat')
+    assert _row_for('AW-REG-BLK')['delivery_blocked'] is True  # predare Blocat blocks
+    assert _row_for('AW-REG-BLK')['has_open_cmr_repair'] is False
+
+
+def test_register_blocked_filter_returns_only_blocked(require_real_db, logistics_cleanup):
+    vrepo = LogisticsVehicleRepository()
+    vrepo.create_vehicle({'order_ref': 'AW-FLT-CLEAN', 'model': 'A4',
+                          'company_id': TEST_COMPANY_ID, 'etapa_parc': 'În pregătire'})
+    blk = vrepo.create_vehicle({'order_ref': 'AW-FLT-BLK', 'model': 'A4',
+                                'company_id': TEST_COMPANY_ID, 'etapa_parc': 'În pregătire'})
+    _set_predare(blk['id'], 'Blocat')
+
+    rows = vrepo.list_vehicles({'company_id': TEST_COMPANY_ID, 'blocked': '1'})
+    refs = {r['comanda'] for r in rows}
+    assert 'AW-FLT-BLK' in refs
+    assert 'AW-FLT-CLEAN' not in refs

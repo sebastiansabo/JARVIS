@@ -22,6 +22,8 @@ from datetime import date, datetime, time, timedelta
 import pytest
 
 from logistics.repositories.dashboard_repository import DashboardRepository
+from logistics.repositories.damage_repository import DamageRepository
+from logistics.repositories.delivery_request_repository import DeliveryRequestRepository
 from logistics.repositories.task_repository import TaskRepository
 from logistics.repositories.vehicle_repository import LogisticsVehicleRepository
 
@@ -113,6 +115,51 @@ def test_today_snapshot_counts_and_breakdown(require_real_db, logistics_cleanup)
     assert snapshot['activitate_in_lucru']['id'] == in_lucru['id']
     assert snapshot['activitate_in_lucru']['title'] == 'Verificare baterie 12V'
     assert snapshot['activitate_in_lucru']['vehicle_model'] == 'Skoda Octavia'
+
+
+def _set_predare(vehicle_id, predare):
+    conn = get_db()
+    try:
+        cur = get_cursor(conn)
+        cur.execute('UPDATE logistics_vehicles SET predare = %s WHERE id = %s', (predare, vehicle_id))
+        conn.commit()
+    finally:
+        release_db(conn)
+
+
+def test_today_flux_counts(require_real_db, logistics_cleanup):
+    """Task 12 — the Azi 'flux' counts: receptions in clarification, open CMR
+    repairs, short-notice requests, and near-term (≤2-day) deliveries that are
+    still blocked."""
+    vrepo = LogisticsVehicleRepository()
+    drepo = DashboardRepository()
+    rrepo = DeliveryRequestRepository()
+
+    # A reception still in clarification (not yet delivered).
+    vrepo.create_vehicle({'order_ref': 'AW-FX-CLAR', 'model': 'A4', 'company_id': TEST_COMPANY_ID,
+                          'etapa_parc': 'În pregătire', 'association_status': 'În clarificare'})
+    # An open CMR repair.
+    rep = vrepo.create_vehicle({'order_ref': 'AW-FX-REP', 'model': 'A4', 'company_id': TEST_COMPANY_ID,
+                                'etapa_parc': 'În pregătire'})
+    DamageRepository().create({'vehicle_id': rep['id'], 'company_id': TEST_COMPANY_ID,
+                               'zone': 'x', 'source': 'Daună CMR', 'repair_status': 'Deschisă'})
+    # A short-notice request (delivery far out — only the short_notice flag matters here).
+    sn = vrepo.create_vehicle({'order_ref': 'AW-FX-SN', 'model': 'A4', 'company_id': TEST_COMPANY_ID,
+                               'etapa_parc': 'În pregătire'})
+    rrepo.create({'vehicle_id': sn['id'], 'company_id': TEST_COMPANY_ID, 'status': 'Solicitată',
+                  'short_notice': True, 'delivery_date': (TODAY + timedelta(days=10)).isoformat()})
+    # A near-term delivery (tomorrow) that is still blocked.
+    near = vrepo.create_vehicle({'order_ref': 'AW-FX-NEAR', 'model': 'A4', 'company_id': TEST_COMPANY_ID,
+                                 'etapa_parc': 'În pregătire'})
+    rrepo.create({'vehicle_id': near['id'], 'company_id': TEST_COMPANY_ID, 'status': 'Solicitată',
+                  'delivery_date': (TODAY + timedelta(days=1)).isoformat()})
+    _set_predare(near['id'], 'Blocat')
+
+    flux = drepo.today(TEST_COMPANY_ID, TODAY)['flux']
+    assert flux['receptii_in_clarificare'] == 1
+    assert flux['reparatii_cmr_deschise'] == 1
+    assert flux['preaviz_scurt'] == 1
+    assert flux['livrari_2_zile_cu_blocaje'] == 1
 
 
 def test_today_no_in_lucru_task_returns_none(require_real_db, logistics_cleanup):

@@ -36,7 +36,7 @@ _vehicle_repo = LogisticsVehicleRepository()
 # dict when present and non-empty. location_id is handled separately (needs
 # int coercion); company_id is never taken from the client -- it always
 # comes from current_user below.
-_PASSTHROUGH_FILTER_KEYS = ('q', 'destinatie', 'etapa', 'predare', 'sort', 'dir')
+_PASSTHROUGH_FILTER_KEYS = ('q', 'destinatie', 'etapa', 'predare', 'sort', 'dir', 'blocked')
 
 
 def _user_company_id():
