@@ -36,7 +36,7 @@
 
 - Source: the `Status` column options (`lib/disponent-optimised/common-columns.ts`), plus any distinct status value actually present in rows.
 - Order is preserved and shown as-is in Parc settings.
-- Send on every sync run and whenever the option list changes. Response `200 {"count": 11}`.
+- Send on every sync run and whenever the option list changes. Response `200 {"statuses": ["Solicitată", …]}` — the saved catalog echoed back in order (cleaned of blanks/duplicates).
 
 ### 3.2 Read which statuses Parc cares about — *existing, extended*
 
@@ -48,12 +48,14 @@
   "status_map": {
     "intrare_flux": ["În tranzit către dealer"],
     "stoc_curtici": ["Intrare Curtici"],
-    "livrat_dealer": ["Livrat dealer"]
+    "livrat_dealer": ["Livrat dealer"],
+    "livrat_client": ["Livrat client"]
   }
 }
 ```
 
-- `intrare_flux`: rows in these statuses enter Parc. `stoc_curtici`: rows mirrored for the yard's VIN lookup. `livrat_dealer`: the status Parc asks jarvis-alpha to set after reception.
+- `intrare_flux`: rows in these statuses enter Parc. `stoc_curtici`: rows mirrored for the yard's VIN lookup. `livrat_dealer`: the status Parc asks jarvis-alpha to set after reception. `livrat_client`: the status Parc asks jarvis-alpha to set after the car is handed to the client (Phase 2 "Predat" terminus).
+- `status_map` always carries all four role keys (each an array, empty when unconfigured). Any may be empty.
 - Any list may be empty (not configured yet). With `intrare_flux` empty, push nothing for entry and surface "Parc: statusul de intrare nu este configurat" in the sync result.
 - Use it to push only rows whose status is in `intrare_flux` or `stoc_curtici`. Read it at the start of every sync run; never cache across runs.
 
@@ -104,6 +106,8 @@ Responses (always `200` for a well-formed, authenticated call):
 | `duplicate` | Already applied; nothing changed. |
 | `ignored` | Status has no role in Parc settings, the event is stale, or the body was malformed. Not an error; do not retry. |
 
+A byte-identical resend of an already-applied `intrare_flux` row reports `updated`, not `duplicate`: the resend is handled as an ETA refresh that re-stamps the open reception card's due date to the same day (the stored timestamp differs from the `YYYY-MM-DD` payload string). It still creates no second vehicle and no second card — idempotent in effect, so treat a repeat `updated` with an unchanged `eta` as a no-op in sync counts.
+
 When to send: on each sync run, for every row whose status is in `intrare_flux` or `stoc_curtici` and whose last modification is newer than the last successful push of that row. A changed `Livrare dealer` date on a row already pushed is sent again as the same event with the new `eta`. `4xx/5xx` other than auth: retry with backoff, at most 3 times per run, then report the row as failed.
 
 ### 3.4 Pull what happened in the yard — *new*
@@ -137,6 +141,8 @@ For each `Livrat dealer` event, find the Dispo row by `vin` (fall back to `order
 - write through the normal registry revision path so history shows the change, attributed to "JARVIS Parc";
 - if the row was edited by a user after `created_at`, do not overwrite: skip it and list it in the sync result;
 - if no row matches, list it in the sync result and still acknowledge it.
+
+Parc also emits `code: "Livrat client"` (Phase 2, the "Predat" terminus) on the same endpoint when Logistics marks a car handed to the client. Its payload is `{"delivered_at": "<ISO>", "dispo_status": "<status mapped to livrat_client, or null>"}`. Handle it like `Livrat dealer` but write the client-delivery side: set `Status` to `payload.dispo_status` (skip when `null`) and set `Livrare client` to the date of `payload.delivered_at`.
 
 Unknown `code` values must be acknowledged and ignored, so new event types can be added later.
 
