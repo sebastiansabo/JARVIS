@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-05
+
+### JARVIS Parc — Flux 01 "Mașină nouă / Client direct"
+Full new-car-to-handover flow in **Service → Parc**, built on the correction program (configurable Dispo-status inbound + a per-destination flow registry).
+- **Stage board (primary "Flux" view)**: six derived, read-only process columns (În tranzit → Recepționat → Daună/Reparație → În pregătire livrare → Pregătit de predare → Predat); the task-Kanban moved to an **Activități** tab. `GET /api/logistics/stages`.
+- **Reception**: yard VIN lookup (scan/type → four outcomes) + "Recepționează în clarificare" for unmatched VINs; reception gate requires a signed CMR + inspection checklist (+ 2 photos per CMR damage). A confirmed reception reports **Livrat dealer** to Dispo; a damage opens a repair + importer-claim and notifies Sales.
+- **Delivery**: Sales delivery request (sub-2-day notice warns, never rejects; provisional while a repair is open), gated preparation (technical check → cosmetics → plates (warranty + fiscal cert + insurance) → accessories), single **readiness** gate to `Pregătit de predare`, and **Predat** → **Livrat client** outbound. A date change never clears a blocker.
+- **Register & Azi**: delivery-blocker chips + "În clarificare" marker + "Cu blocaje de livrare" filter; Azi flux counts (near-term deliveries with blockers, short-notice, open CMR repairs, receptions in clarification); Kanban dependency lock icon.
+- **D7**: a Sales-only `can_request_delivery` opt-in opens ONLY a car's delivery surface (`/app/livrare/:id`), never the rest of Parc.
+- Integration contract with jarvis-alpha documented + replayed in tests (`docs/integrations/jarvis-alpha-parc-contract.md`).
+
 ## 2026-02-09
 
 ### AI Implementation: Phase AI4 Complete

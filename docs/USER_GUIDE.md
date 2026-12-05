@@ -21,6 +21,7 @@
 - [⚙️ Core](#️-core)
   - [Settings](#settings)
   - [Profile](#profile)
+- [🚗 JARVIS Parc — Flux 01](#-jarvis-parc--flux-01)
 
 ---
 
@@ -398,6 +399,50 @@ Personal dashboard and activity.
 | My Invoices | Invoices you created |
 | HR Events | Your bonus history |
 | Activity | Login and action history |
+
+---
+
+## 🚗 JARVIS Parc — Flux 01
+
+Flux 01 ("Mașină nouă / Client direct") runs a new car from the Curtici
+trailer to handover, in **Service → Parc**. The **Flux** tab is the primary
+view — six process columns, left to right, each a car's current resting stage:
+
+**În tranzit → Recepționat → Daună / Reparație → În pregătire livrare → Pregătit de predare → Predat**
+
+The board is read-only: a car advances only through the gates below, never by
+dragging a card. A card click opens the car's Fișă.
+
+### Reception in the yard
+1. On the **Activități** tab, tap **Recepție** and scan (or type) the VIN.
+2. The lookup shows one of: **în tranzit** (open the reception), **deja
+   recepționată**, or **necunoscut / în stocul Curtici** (receive "în
+   clarificare" — Dispo is notified to confirm the position).
+3. **Confirmă recepția** requires the signed **CMR**, a complete inspection
+   checklist, and — for a damaged car ("Cu daună") — at least one CMR damage
+   with an overview + detail photo. On confirm, the car becomes *Recepționat*
+   and a **Livrat dealer** event is reported back to Dispo.
+4. A damaged car opens a repair + an importer-claim task; the sales advisor is
+   notified. Handover stays blocked until Service closes the repair.
+
+### Delivery preparation
+1. **Sales** requests delivery (**Livrare**) ~2 days before the agreed date (a
+   shorter notice is accepted with a warning, never rejected).
+2. Preparation gates, in order: technical check (Service) → cosmetics
+   (Logistică, only after the technical check passes) → number plates
+   (needs the warranty date + the fiscal certificate and insurance) →
+   accessories (every ordered item present in the car).
+3. **Changing the delivery date never clears a blocker.** Open blockers show
+   as chips on the register and the board; the Azi dashboard counts near-term
+   deliveries with blockers, short-notice requests, open CMR repairs and
+   receptions still in clarification.
+4. When every check is closed, **Logistică** marks the car **Pregătit de
+   predare**; after handover, **Predat** reports a **Livrat client** event to
+   Dispo.
+
+Sales users with only the delivery permission reach a single car's delivery
+surface via the link in their notification (**Livrare** in the sidebar) — never
+the rest of Parc.
 
 ---
 
