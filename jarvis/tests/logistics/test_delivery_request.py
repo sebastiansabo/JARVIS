@@ -97,6 +97,23 @@ def test_get_delivery_detail_returns_request_blockers_accessories(app, monkeypat
     assert {a['name'] for a in body['accessories']} == {'Covorașe'}
 
 
+def test_get_delivery_detail_exposes_is_dispo_for_the_warranty_editor(app, monkeypatch, logistics_cleanup):
+    """The Livrare surface renders the warranty date editable only for Dispo
+    (R12) — the detail payload carries `is_dispo` so the UI can gate it."""
+    v = _received_vehicle('AW-DR-DISPO')
+    client = _client(app, monkeypatch)
+    client.post(f'/api/logistics/vehicles/{v["id"]}/delivery-request',
+                json={'delivery_date': (date.today() + timedelta(days=5)).isoformat()})
+
+    # Not in the Dispo group → is_dispo False.
+    GroupRepository().replace_members(TEST_COMPANY_ID, 'Dispo', [])
+    assert client.get(f'/api/logistics/vehicles/{v["id"]}/delivery').get_json()['is_dispo'] is False
+
+    # In the Dispo group (the fake user's id is 50) → is_dispo True.
+    GroupRepository().replace_members(TEST_COMPANY_ID, 'Dispo', [50])
+    assert client.get(f'/api/logistics/vehicles/{v["id"]}/delivery').get_json()['is_dispo'] is True
+
+
 def test_future_request_no_warning(app, monkeypatch, logistics_cleanup):
     v = _received_vehicle('AW-DR-02')
     client = _client(app, monkeypatch)

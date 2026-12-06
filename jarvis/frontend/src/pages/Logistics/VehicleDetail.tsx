@@ -175,7 +175,9 @@ export default function VehicleDetail() {
         </TabsContent>
 
         <TabsContent value="livrare">
-          <LivrareTab vehicleId={vehicleId} canWrite={can_write} />
+          {/* The Fișă is can_access_logistics-gated, so an own-company viewer
+              here is a Logistică user — canManage mirrors canWrite. */}
+          <LivrareTab vehicleId={vehicleId} canWrite={can_write} canManage={can_write} />
         </TabsContent>
 
         <TabsContent value="istoric">

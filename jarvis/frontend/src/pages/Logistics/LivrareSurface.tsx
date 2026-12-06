@@ -3,6 +3,7 @@ import { Truck } from 'lucide-react'
 
 import { PageHeader } from '@/components/shared/PageHeader'
 import { EmptyState } from '@/components/shared/EmptyState'
+import { useAuthStore } from '@/stores/authStore'
 import { LivrareTab } from './components/LivrareTab'
 
 /** Flux 01 D7 — the standalone delivery surface. A Sales user holding only
@@ -17,6 +18,10 @@ import { LivrareTab } from './components/LivrareTab'
 export default function LivrareSurface() {
   const { id } = useParams<{ id: string }>()
   const vehicleId = id ? Number(id) : NaN
+  // A can_request_delivery-only Sales user gets the Sales actions (canWrite);
+  // the Logistică-only controls (canManage) show only if they also hold
+  // can_access_logistics (e.g. a logistics user who followed the same link).
+  const canManage = !!useAuthStore((s) => s.user?.can_access_logistics)
 
   if (!Number.isFinite(vehicleId)) {
     return (
@@ -34,7 +39,7 @@ export default function LivrareSurface() {
   return (
     <div className="space-y-4">
       <PageHeader title="Livrare" description="Pregătirea livrării pentru clientul final" />
-      <LivrareTab vehicleId={vehicleId} canWrite />
+      <LivrareTab vehicleId={vehicleId} canWrite canManage={canManage} />
     </div>
   )
 }

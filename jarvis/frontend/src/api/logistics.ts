@@ -647,6 +647,8 @@ export interface DeliveryDetail {
   ready: boolean
   blockers: ReadinessBlocker[]
   accessories: DeliveryAccessory[]
+  /** Whether the caller is in the Dispo group — gates the warranty editor (R12). */
+  is_dispo: boolean
 }
 
 // ── Stage board (GET /api/logistics/stages) — Phase 2 ───────────────────
@@ -880,6 +882,8 @@ export const logisticsApi = {
     api.patch<{ request: DeliveryRequest; warnings: string[] }>(`/api/logistics/vehicles/${vehicleId}/delivery-request/date`, { delivery_date, reason }),
   setWarranty: (vehicleId: number, warranty_start_date: string) =>
     api.patch<{ request: DeliveryRequest }>(`/api/logistics/vehicles/${vehicleId}/delivery-request/warranty`, { warranty_start_date }),
+  linkDeliveryDocuments: (vehicleId: number, body: { fiscal_cert_document_id?: number; insurance_document_id?: number }) =>
+    api.patch<{ request: DeliveryRequest }>(`/api/logistics/vehicles/${vehicleId}/delivery-request/documents`, body),
   addAccessories: (vehicleId: number, names: string[]) =>
     api.post<{ accessories: DeliveryAccessory[] }>(`/api/logistics/vehicles/${vehicleId}/accessories`, { names }),
   setAccessoryStatus: (accessoryId: number, status: string, eta?: string) =>

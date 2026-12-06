@@ -60,7 +60,11 @@ def get_delivery_detail_route(vehicle_id):
     if err:
         return err
     try:
-        return jsonify(delivery_service.get_delivery_detail(vehicle_id)), 200
+        detail = delivery_service.get_delivery_detail(vehicle_id)
+        # R12: only Dispo may set the warranty (= plates) date — the Livrare
+        # surface renders that field editable only when this is true.
+        detail['is_dispo'] = _group_repo.is_member(getattr(current_user, 'id', None), 'Dispo')
+        return jsonify(detail), 200
     except Exception as e:
         logger.error('Delivery detail failed (vehicle_id=%s): %s', vehicle_id, e, exc_info=True)
         return jsonify({'error': 'Internal error'}), 500
