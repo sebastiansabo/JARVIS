@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 import { buybackApi } from '@/api/buyback'
 import { usePermissions } from './usePermissions'
 import StatusChangeDialog from './StatusChangeDialog'
+import ConsignmentTermsCard from './ConsignmentTermsCard'
 import { pickLatestOffer } from './offerUtils'
 import type { BuybackRecord, BuybackOffer, CustodyAgreementInput } from '@/types/buyback'
 import { Button } from '@/components/ui/button'
@@ -472,23 +473,7 @@ export default function ActionPanel({ record, offers }: { record: BuybackRecord;
 
         {showDecision && (
           <div className="space-y-2">
-            {isConsignmentDecision && terms && (
-              <div className="space-y-0.5 rounded-md border border-border p-2 text-xs">
-                <p className="font-medium">Termeni consignație propuși</p>
-                <p>Preț proprietar: {terms.owner_price != null ? `${terms.owner_price} €` : '—'}</p>
-                <p>
-                  Comision:{' '}
-                  {terms.commission_type === 'percent'
-                    ? `${terms.commission_value}%`
-                    : `${terms.commission_value} €`}
-                </p>
-                <p>Preț minim: {terms.min_sale_price != null ? `${terms.min_sale_price} €` : '—'}</p>
-                {terms.contract_number && <p>Nr. contract: {terms.contract_number}</p>}
-                {(terms.agreement_date || terms.expiry_date) && (
-                  <p>Valabil: {terms.agreement_date ?? '—'} → {terms.expiry_date ?? '—'}</p>
-                )}
-              </div>
-            )}
+            {isConsignmentDecision && terms && <ConsignmentTermsCard terms={terms} />}
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"

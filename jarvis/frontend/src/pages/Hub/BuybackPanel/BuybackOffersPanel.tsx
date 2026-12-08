@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { buybackApi } from '@/api/buyback'
 import { usePermissions } from '@/pages/BuyBack/usePermissions'
 import { pickLatestOffer } from '@/pages/BuyBack/offerUtils'
+import ConsignmentTermsCard from '@/pages/BuyBack/ConsignmentTermsCard'
 import type { BuybackOffer, BuybackRecord } from '@/types/buyback'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -45,9 +46,19 @@ export default function BuybackOffersPanel({
 
   const showPostOffer =
     (record.status === 'PENDING_EVALUATION' || record.status === 'INSPECTION') && can('buyback.offer.manage')
+  // A consignment proposal (CONSIGNMENT_OFFER) awaits the seller's decision just
+  // like a buy offer — the full console's ActionPanel handles all three here, so
+  // the Hub does too. Backend record_decision already routes a consignment
+  // accept through the CarPark custody hand-off and a decline → LOST.
   const showDecision =
-    (record.status === 'INITIAL_OFFER' || record.status === 'FINAL_OFFER') && can('buyback.record.edit')
+    (record.status === 'INITIAL_OFFER' ||
+      record.status === 'FINAL_OFFER' ||
+      record.status === 'CONSIGNMENT_OFFER') &&
+    can('buyback.record.edit')
   const pending = pickLatestOffer(offers, (o) => o.client_decision === 'pending')
+  // Drives the consignment-specific terms preview + button/dialog labels.
+  const isConsignmentDecision = pending?.offer_type === 'consignment'
+  const terms = pending?.consignment_terms ?? null
 
   const [offerOpen, setOfferOpen] = useState(false)
   const [amount, setAmount] = useState('')
@@ -150,6 +161,7 @@ export default function BuybackOffersPanel({
       {showDecision && (
         <div className="space-y-2">
           {!pending && <p className="text-xs text-muted-foreground">Nicio ofertă în așteptare.</p>}
+          {isConsignmentDecision && terms && <ConsignmentTermsCard terms={terms} />}
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
@@ -159,7 +171,7 @@ export default function BuybackOffersPanel({
                 decisionMutation.mutate({ decision: 'accepted' })
               }}
             >
-              Client a acceptat
+              {isConsignmentDecision ? 'Acceptă consignația' : 'Client a acceptat'}
             </Button>
             <Button
               size="sm"
@@ -167,7 +179,7 @@ export default function BuybackOffersPanel({
               disabled={!pending || decisionMutation.isPending}
               onClick={openDeclineDialog}
             >
-              Client a refuzat
+              {isConsignmentDecision ? 'Refuză consignația' : 'Client a refuzat'}
             </Button>
           </div>
           {decisionError && <p className="text-xs text-destructive">{decisionError}</p>}
@@ -225,7 +237,9 @@ export default function BuybackOffersPanel({
       <Dialog open={declineOpen} onOpenChange={(o) => { if (!o) closeDeclineDialog() }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Client a refuzat oferta</DialogTitle>
+            <DialogTitle>
+              {isConsignmentDecision ? 'Client a refuzat consignația' : 'Client a refuzat oferta'}
+            </DialogTitle>
           </DialogHeader>
           <div className="space-y-1">
             <Label className="text-xs">Motiv (opțional)</Label>
