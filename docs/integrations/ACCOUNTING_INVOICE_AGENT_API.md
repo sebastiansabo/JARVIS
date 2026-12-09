@@ -22,8 +22,10 @@ X-API-Key: <ACCOUNTING_AGENT_API_KEY>
 
 - The key is read from the `ACCOUNTING_AGENT_API_KEY` environment variable and
   compared in constant time.
-- **Key not configured on the server → `503 Service unavailable`** (the feature
-  is effectively disabled until ops sets the env var).
+- **Key not configured on the server → `403 Forbidden`** (`{"error": "Accounting
+  agent API is not configured"}`) — the feature is disabled until ops sets the
+  env var. (Not `503`: DigitalOcean App Platform rewrites any origin-`503` into
+  its own "failed to forward" outage page, which would mask the real cause.)
 - **Missing or wrong key → `401 Unauthorized`.**
 
 Both endpoints are rate-limited to **120 requests / 60 s** per client address
@@ -60,7 +62,7 @@ X-API-Key: <key>
 When the number is not found, `exists` is `false` and `invoice` is `null`.
 
 `400` — `invoice_number` query parameter missing.
-`401` / `503` — see Authentication.
+`401` / `403` — see Authentication.
 
 ---
 
@@ -138,7 +140,7 @@ existing record under `existing`:
 (A concurrent insert that slips past the pre-check is caught by the DB UNIQUE
 constraint and also returns `409`.)
 
-`401` / `503` — see Authentication.
+`401` / `403` — see Authentication.
 
 > **Note:** inserts go straight to storage and do **not** fire the allocation
 > notifications the web UI sends. An agent-ingested invoice is reviewed by a
@@ -150,7 +152,7 @@ constraint and also returns `409`.)
 
 - Set `ACCOUNTING_AGENT_API_KEY` as an environment variable on **both**
   DigitalOcean app services (the web and worker processes share the same
-  branch build). Until it is set, both endpoints return `503`.
+  branch build). Until it is set, both endpoints return `403`.
 - The key is a secret: it lives only in the DO app environment and is **never**
   committed to the repository (the repo is public).
 - Rotate the key by updating the env var; there is no key store to migrate.

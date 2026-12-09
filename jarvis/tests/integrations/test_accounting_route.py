@@ -70,9 +70,11 @@ def test_exists_requires_key(monkeypatch):
 
 
 def test_service_disabled_when_unset(monkeypatch):
+    # 403, NOT 503: DigitalOcean App Platform replaces any origin-503 with its own
+    # "failed to forward" outage page, so a disabled feature must not use 503.
     c = _client(monkeypatch, FakeRepo(), key=None)
     assert c.get(EXISTS + "?invoice_number=INV-1",
-                 headers={'X-API-Key': 'anything'}).status_code == 503
+                 headers={'X-API-Key': 'anything'}).status_code == 403
 
 
 def test_exists_missing_param(monkeypatch):

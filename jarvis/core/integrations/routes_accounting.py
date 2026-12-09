@@ -143,10 +143,15 @@ _PRINCIPAL = SimpleNamespace(id=None, email='accounting-agent@service')
 
 def _agent_key_error():
     """Return an error tuple if the X-API-Key gate fails, else None.
-    Env var unset -> 503 (feature disabled); missing/wrong key -> 401."""
+    Env var unset -> 403 (feature disabled); missing/wrong key -> 401.
+
+    NB: 403, not 503. DigitalOcean App Platform replaces any origin-503 response
+    with its own 'failed to forward' outage page (surfaced as 504), so a disabled
+    feature signalled with 503 is indistinguishable from an app outage at the edge.
+    """
     configured = os.environ.get(_ENV_KEY)
     if not configured:
-        return error_response('Service unavailable', 503)
+        return error_response('Accounting agent API is not configured', 403)
     provided = request.headers.get('X-API-Key', '')
     # Compare as bytes: hmac.compare_digest rejects str with non-ASCII code points
     # (a latin-1-decoded header byte >= 0x80 would otherwise raise TypeError -> 500).
