@@ -16,6 +16,7 @@ kept free of Flask/DB so they unit-test in isolation, mirroring routes_facturare
 """
 import hmac
 import logging
+import math
 import os
 from datetime import datetime
 from types import SimpleNamespace
@@ -30,12 +31,18 @@ from accounting.invoices.repositories import InvoiceRepository
 logger = logging.getLogger('jarvis.integrations.accounting')
 
 # Optional invoice-header fields passed straight through to InvoiceRepository.save
-# when present. (Required fields + currency/distributions/allocation_mode are set
-# explicitly in _validate_insert.)
+# when present. (Required fields + currency/distributions/allocation_mode and the
+# no-default save() args invoice_template/drive_link are set explicitly in
+# _validate_insert.)
 _OPTIONAL_PASSTHROUGH = (
-    'drive_link', 'comment', 'payment_status', 'subtract_vat', 'vat_rate',
-    'net_value', 'value_ron', 'value_eur', 'exchange_rate', 'invoice_template',
+    'comment', 'payment_status', 'subtract_vat', 'vat_rate',
+    'net_value', 'value_ron', 'value_eur', 'exchange_rate',
 )
+
+# Allocation fields this API accepts; any other entry key (e.g. the undocumented
+# reinvoice_destinations) is dropped before reaching save() so a malformed nested
+# shape can't turn a bad request into a 500.
+_DIST_KEYS = ('company', 'brand', 'department', 'subdepartment', 'allocation')
 
 
 def _iso(value):
@@ -95,13 +102,15 @@ def _validate_insert(data):
         invoice_value = float(data['invoice_value'])
     except (TypeError, ValueError):
         return None, 'invoice_value must be a number'
-    if invoice_value <= 0:
-        return None, 'invoice_value must be greater than 0'
+    if not math.isfinite(invoice_value) or invoice_value <= 0:
+        return None, 'invoice_value must be a finite number greater than 0'
 
     distributions = data.get('distributions') or []
     dist_err = _validate_distributions(distributions)
     if dist_err:
         return None, dist_err
+    # Forward only the documented allocation keys (drops undocumented/malformed extras).
+    distributions = [{k: d[k] for k in _DIST_KEYS if k in d} for d in distributions]
 
     clean = {
         'supplier': str(data['supplier']),
@@ -109,8 +118,11 @@ def _validate_insert(data):
         'invoice_date': invoice_date,
         'invoice_value': invoice_value,
         'currency': data.get('currency') or 'RON',
+        # Required (no-default) positional args of InvoiceRepository.save:
+        'invoice_template': data.get('invoice_template') or '',
+        'drive_link': data.get('drive_link') or '',
         'distributions': distributions,
-        'allocation_mode': data.get('allocation_mode') or 'whole',
+        'allocation_mode': 'whole',
     }
     for key in _OPTIONAL_PASSTHROUGH:
         if key in data:
@@ -136,7 +148,9 @@ def _agent_key_error():
     if not configured:
         return error_response('Service unavailable', 503)
     provided = request.headers.get('X-API-Key', '')
-    if not hmac.compare_digest(provided, configured):
+    # Compare as bytes: hmac.compare_digest rejects str with non-ASCII code points
+    # (a latin-1-decoded header byte >= 0x80 would otherwise raise TypeError -> 500).
+    if not hmac.compare_digest(provided.encode('utf-8'), configured.encode('utf-8')):
         return error_response('Unauthorized', 401)
     return None
 
@@ -154,9 +168,11 @@ def _rate_error():
 
 
 def _is_unique_violation(exc):
-    """True if the DB error is a unique/duplicate-key violation (409 backstop)."""
+    """True if the DB error is a unique/duplicate-key violation (409 backstop).
+    InvoiceRepository.save translates the raw constraint error into a
+    ValueError('Invoice <n> already exists in database'), so match that phrasing too."""
     msg = str(exc).lower()
-    return 'unique' in msg or 'duplicate' in msg
+    return 'unique' in msg or 'duplicate' in msg or 'already exists' in msg
 
 
 # ── Routes ───────────────────────────────────────────────────────────────────

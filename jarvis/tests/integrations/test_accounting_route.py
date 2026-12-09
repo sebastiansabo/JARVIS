@@ -135,10 +135,18 @@ def test_insert_duplicate_precheck_409(monkeypatch):
 
 
 def test_insert_duplicate_race_409(monkeypatch):
-    exc = Exception('duplicate key value violates unique constraint '
-                    '"invoices_invoice_number_key"')
+    # The real InvoiceRepository.save translates the UNIQUE violation into this
+    # ValueError (invoice_repository.py:164) — the backstop must recognise it.
+    exc = ValueError('Invoice INV-9 already exists in database')
     repo = FakeRepo(exists=False, save_exc=exc)
     c = _client(monkeypatch, repo, key='k')
     r = c.post(INSERT, headers={'X-API-Key': 'k'}, json=_insert_body())
     assert r.status_code == 409
     assert repo.save_called is True
+
+
+def test_exists_non_ascii_key(monkeypatch):
+    # A non-ASCII X-API-Key must be rejected cleanly (401), not crash (500).
+    c = _client(monkeypatch, FakeRepo(), key='k')
+    r = c.get(EXISTS + "?invoice_number=INV-1", headers={'X-API-Key': 'café'})
+    assert r.status_code == 401
