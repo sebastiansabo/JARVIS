@@ -14,7 +14,20 @@ invoice number with HTTP 409.
 The pure request-shaping helpers (``_validate_insert``, ``_invoice_summary``) are
 kept free of Flask/DB so they unit-test in isolation, mirroring routes_facturare.
 """
+import hmac
+import logging
+import os
 from datetime import datetime
+from types import SimpleNamespace
+
+from flask import jsonify, request
+
+from core.integrations import integrations_bp
+from core.integrations.routes import _audit
+from core.utils.api_helpers import error_response, RateLimiter
+from accounting.invoices.repositories import InvoiceRepository
+
+logger = logging.getLogger('jarvis.integrations.accounting')
 
 # Optional invoice-header fields passed straight through to InvoiceRepository.save
 # when present. (Required fields + currency/distributions/allocation_mode are set
@@ -103,3 +116,111 @@ def _validate_insert(data):
         if key in data:
             clean[key] = data[key]
     return clean, None
+
+
+# ── Auth / infra ─────────────────────────────────────────────────────────────
+
+_ENV_KEY = 'ACCOUNTING_AGENT_API_KEY'
+_invoice_repo = InvoiceRepository()
+_rate_limiter = RateLimiter()
+_RATE_MAX_REQUESTS = 120
+_RATE_WINDOW_SECONDS = 60
+# Synthetic principal for audit — these routes authenticate by key, not a user.
+_PRINCIPAL = SimpleNamespace(id=None, email='accounting-agent@service')
+
+
+def _agent_key_error():
+    """Return an error tuple if the X-API-Key gate fails, else None.
+    Env var unset -> 503 (feature disabled); missing/wrong key -> 401."""
+    configured = os.environ.get(_ENV_KEY)
+    if not configured:
+        return error_response('Service unavailable', 503)
+    provided = request.headers.get('X-API-Key', '')
+    if not hmac.compare_digest(provided, configured):
+        return error_response('Unauthorized', 401)
+    return None
+
+
+def _rate_error():
+    """Return a 429 tuple if over budget (per client address), else None."""
+    allowed, retry_after = _rate_limiter.is_allowed(
+        f'acct:{request.remote_addr}',
+        max_requests=_RATE_MAX_REQUESTS, window_seconds=_RATE_WINDOW_SECONDS)
+    if not allowed:
+        resp, code = error_response('Too many requests', 429)
+        resp.headers['Retry-After'] = str(retry_after)
+        return resp, code
+    return None
+
+
+def _is_unique_violation(exc):
+    """True if the DB error is a unique/duplicate-key violation (409 backstop)."""
+    msg = str(exc).lower()
+    return 'unique' in msg or 'duplicate' in msg
+
+
+# ── Routes ───────────────────────────────────────────────────────────────────
+
+@integrations_bp.route('/api/integrations/accounting/invoices/exists', methods=['GET'])
+def accounting_invoice_exists():
+    """Does this supplier-invoice number already exist in accounting?"""
+    err = _agent_key_error()
+    if err:
+        return err
+    throttled = _rate_error()
+    if throttled:
+        return throttled
+
+    invoice_number = (request.args.get('invoice_number') or '').strip()
+    if not invoice_number:
+        return error_response('invoice_number is required', 400)
+
+    res = _invoice_repo.check_number_exists(invoice_number)
+    _audit('accounting.invoice_exists', _PRINCIPAL, invoice_number, True)
+    return jsonify({
+        'success': True,
+        'exists': bool(res.get('exists')),
+        'invoice': _invoice_summary(res.get('invoice')),
+    })
+
+
+@integrations_bp.route('/api/integrations/accounting/invoices', methods=['POST'])
+def accounting_invoice_insert():
+    """Insert a supplier invoice (cost allocations optional). Rejects duplicates (409)."""
+    err = _agent_key_error()
+    if err:
+        return err
+    throttled = _rate_error()
+    if throttled:
+        return throttled
+
+    clean, verr = _validate_insert(request.get_json(silent=True) or {})
+    if verr:
+        return error_response(verr, 400)
+
+    existing = _invoice_repo.check_number_exists(clean['invoice_number'])
+    if existing.get('exists'):
+        return jsonify({
+            'success': False,
+            'error': 'invoice_number already exists',
+            'existing': _invoice_summary(existing.get('invoice')),
+        }), 409
+
+    try:
+        invoice_id = _invoice_repo.save(**clean)
+    except Exception as exc:  # noqa: BLE001 — map the duplicate race to 409, log the rest
+        if _is_unique_violation(exc):
+            return jsonify({'success': False, 'error': 'invoice_number already exists'}), 409
+        logger.exception('accounting agent-API insert failed')
+        return error_response('Failed to insert invoice', 500)
+
+    invoice = {
+        'id': invoice_id,
+        'supplier': clean['supplier'],
+        'invoice_number': clean['invoice_number'],
+        'invoice_date': clean['invoice_date'],
+        'invoice_value': clean['invoice_value'],
+        'currency': clean['currency'],
+    }
+    _audit('accounting.invoice_insert', _PRINCIPAL, clean['invoice_number'], True)
+    return jsonify({'success': True, 'invoice_id': invoice_id, 'invoice': invoice}), 201
