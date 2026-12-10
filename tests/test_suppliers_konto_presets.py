@@ -385,33 +385,45 @@ class TestBuildMedlineRowsPerLine:
         return {'supplier': 'A24', 'invoice_number': '2195', 'invoice_date': '2026-08-31',
                 'due_date': '2026-09-30'}
 
-    def test_one_credit_n_debits(self):
+    def test_balanced_credit_debit_pair_per_line(self):
+        # Since 5f7731a34, EACH budgeting line is a balanced credit(Haben, gross)+debit(Soll, net)
+        # pair on that line's own schema; base_config only backfills klient/belegart/extbeleg.
         from core.suppliers.eurofib_export import build_medline_rows_per_line, _COL_INDEX, _MARKER_INDEX
         base = {'konto_credit': '40102793', 'klient': '140', 'belegart': 'JC',
                 'gegenkonto_credit': '', 'text_template': ''}
         lines = [
             {'net': 100.0, 'vat': 21.0, 'text': 'Gaze naturale',
-             'config': {'konto_debit': '628701', 'steuercode': '621', 'gegenkonto_debit': '', 'kostenstelle_debit': '0393'}},
+             'config': {'konto_debit': '628701', 'konto_credit': '40102793', 'steuercode': '621',
+                        'gegenkonto_debit': '', 'kostenstelle_debit': '0393'}},
             {'net': 50.0, 'vat': 10.5, 'text': 'Acciza',
-             'config': {'konto_debit': '635000', 'steuercode': '622', 'gegenkonto_debit': '', 'kostenstelle_debit': '0393'}},
+             'config': {'konto_debit': '635000', 'konto_credit': '40102794', 'steuercode': '622',
+                        'gegenkonto_debit': '', 'kostenstelle_debit': '0393'}},
         ]
         rows = build_medline_rows_per_line(self._invoice(), base, lines)
-        assert len(rows) == 3  # 1 credit + 2 debits
-        credit, d1, d2 = rows
-        assert credit[_MARKER_INDEX] == 'x'
-        assert credit[_COL_INDEX['soll_haben']] == 'h'
-        assert credit[_COL_INDEX['konto']] == '40102793'
-        assert credit[_COL_INDEX['betrag']] == '181.50'   # (100+21)+(50+10.5)
-        assert credit[_COL_INDEX['klient']] == '140'
-        assert d1[_COL_INDEX['soll_haben']] == 's'
+        assert len(rows) == 4  # 2 lines x (credit + debit)
+        c1, d1, c2, d2 = rows
+        # credits carry the 'x' new-document marker; debits don't
+        assert c1[_MARKER_INDEX] == 'x' and c2[_MARKER_INDEX] == 'x'
+        assert d1[_MARKER_INDEX] == '' and d2[_MARKER_INDEX] == ''
+        assert [r[_COL_INDEX['soll_haben']] for r in rows] == ['h', 's', 'h', 's']
+        # pair 1 — line 1's own schema, klient backfilled from base_config
+        assert c1[_COL_INDEX['konto']] == '40102793'
+        assert c1[_COL_INDEX['betrag']] == '121.00'   # gross = 100 + 21
+        assert c1[_COL_INDEX['klient']] == '140'
         assert d1[_COL_INDEX['konto']] == '628701'
         assert d1[_COL_INDEX['betrag']] == '100.00'
         assert d1[_COL_INDEX['steuerbetrag']] == '21.00'
         assert d1[_COL_INDEX['steuercode']] == '621'
         assert d1[_COL_INDEX['text']] == 'Gaze naturale'
+        # pair 2 — line 2's own schema (its own credit konto wins over base_config's)
+        assert c2[_COL_INDEX['konto']] == '40102794'
+        assert c2[_COL_INDEX['betrag']] == '60.50'    # gross = 50 + 10.5
         assert d2[_COL_INDEX['konto']] == '635000'
         assert d2[_COL_INDEX['betrag']] == '50.00'
-        assert d1[_MARKER_INDEX] == '' and d2[_MARKER_INDEX] == ''
+        # credits still sum to the invoice gross total
+        credit_total = sum(float(r[_COL_INDEX['betrag']]) for r in rows
+                           if r[_COL_INDEX['soll_haben']] == 'h')
+        assert credit_total == 181.50
 
     def test_empty_line_configs_returns_empty(self):
         from core.suppliers.eurofib_export import build_medline_rows_per_line

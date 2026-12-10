@@ -187,7 +187,7 @@ def api_export_contracts_zip():
 def api_route_sheet_contracts_zip():
     """Per-car ZIP of the legal contract PDFs for one month — exactly the sessions
     a Foi de Parcurs row aggregates. Grouped by the SAME (year, month) rule the
-    route sheet uses (`_period`: explicit year/month columns, else the drive date),
+    route sheet uses (`_period`: the drive start date, else created_at),
     so the download can't drift from the row at month boundaries. month omitted/0 =
     the whole year. Only FILLED/COMPLETED sessions (those with a contract) go in."""
     vin = (request.args.get('vin') or '').strip()

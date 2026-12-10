@@ -59,9 +59,11 @@ class TestContractTemplate:
 # --- S7: ordered Service contract PDF (pdf_service.generate_service_contract_pdf) ---
 
 def _fake_service_cfg():
-    """A `fp_contract_configs` row shaped like ContractConfigRepository.get_active()
-    would return, using the real AutoWorld Service face/T&C templates so the
-    smoke test renders the actual damage price-list format, not a stand-in."""
+    """A `fp_document_types` template row shaped like
+    DocumentTypeRepository.get_template() would return (the read-path that
+    superseded ContractConfigRepository.get_active), using the real AutoWorld
+    Service face/T&C templates so the smoke test renders the actual damage
+    price-list format, not a stand-in."""
     from foi_parcurs.services.service_contract_templates import (
         SERVICE_CONTRACT_FACE, SERVICE_CONTRACT_TERMS,
     )
@@ -77,6 +79,10 @@ def _fake_service_cfg():
 def _fake_service_contract(**overrides):
     base = {
         'contract_id': 'FP-TEST-S7',
+        # generate_service_contract_pdf resolves the template by the contract's
+        # document_type key (normalize() defaults a missing one to 'sales',
+        # which has no template and falls back to the legal PDF).
+        'document_type': 'service',
         'company_id': 16,
         'company_name': 'AUTOWORLD Plus S.R.L.',
         'company_street': 'Calea Floresti 145',
@@ -149,13 +155,13 @@ class TestServiceContractPdf:
     Semnaturi."""
 
     def test_ordered_pdf_has_tariff_table_damage_table_and_sections(self, monkeypatch, tmp_path):
-        from foi_parcurs.repositories.contract_config_repository import ContractConfigRepository
+        from foi_parcurs.repositories.document_type_repository import DocumentTypeRepository
         from foi_parcurs.services import pdf_service as ps
 
         cfg = _fake_service_cfg()
         monkeypatch.setattr(
-            ContractConfigRepository, 'get_active',
-            lambda self, company_id, brand_name, document_type='service': cfg,
+            DocumentTypeRepository, 'get_template',
+            lambda self, company_id, key: cfg,
         )
         monkeypatch.setattr(ps, '_PDF_DIR', str(tmp_path))
 
@@ -195,12 +201,12 @@ class TestServiceContractPdf:
         assert 'protectiadatelor@autoworld.ro' in text
 
     def test_falls_back_to_legal_pdf_when_no_active_config(self, monkeypatch):
-        from foi_parcurs.repositories.contract_config_repository import ContractConfigRepository
+        from foi_parcurs.repositories.document_type_repository import DocumentTypeRepository
         from foi_parcurs.services import pdf_service as ps
 
         monkeypatch.setattr(
-            ContractConfigRepository, 'get_active',
-            lambda self, company_id, brand_name, document_type='service': None,
+            DocumentTypeRepository, 'get_template',
+            lambda self, company_id, key: None,
         )
         calls = {}
 
@@ -282,7 +288,7 @@ class TestServiceContractPdf:
         # End-to-end: a custom 'Daune caroserie' header inside the damage
         # segment reaches the rendered PDF text, and the disclaimer note is
         # not lost either.
-        from foi_parcurs.repositories.contract_config_repository import ContractConfigRepository
+        from foi_parcurs.repositories.document_type_repository import DocumentTypeRepository
         from foi_parcurs.services import pdf_service as ps
 
         custom_terms = (
@@ -303,8 +309,8 @@ class TestServiceContractPdf:
         cfg = _fake_service_cfg()
         cfg['general_conditions'] = custom_terms
         monkeypatch.setattr(
-            ContractConfigRepository, 'get_active',
-            lambda self, company_id, brand_name, document_type='service': cfg,
+            DocumentTypeRepository, 'get_template',
+            lambda self, company_id, key: cfg,
         )
         monkeypatch.setattr(ps, '_PDF_DIR', str(tmp_path))
 

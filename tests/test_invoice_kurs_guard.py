@@ -87,6 +87,11 @@ class _FakeRepo:
     def query_all(self, *a, **k):
         return []
 
+    def get_invoices_by_anexa(self, anexa_id):
+        # No advance invoices issued yet — the proforma is fully open, so this
+        # invoice closes it and books the whole 1000 EUR.
+        return []
+
     def query_one(self, *a, **k):
         return {"name": "Tester"}
 
@@ -111,7 +116,9 @@ class _FakeRepo:
         return {"supplier_id": 16}
 
     def get_lines_by_anexa(self, anexa_id):
-        return [{"id": 10, "line_number": 1}]
+        # selling_price_eur is NOT NULL in facturare_anexa_lines, so real rows
+        # always carry it; the partial-advance math reads it per line.
+        return [{"id": 10, "line_number": 1, "selling_price_eur": Decimal("1000")}]
 
     def replace_document_numbers(self, *a, **k):
         pass
