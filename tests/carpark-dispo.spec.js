@@ -308,6 +308,14 @@ async function mockDispoBackend(page) {
   // directly, so the generic `{}` catch-all would throw here. Must be a
   // real array.
   await page.route(`${ORIGIN}/api/users`, jsonRoute([{ id: 1, name: 'Dispo Tester' }]))
+
+  // settingsApi.getDropdownOptions() also returns a bare array — the Dispo
+  // page's inline-edit selects do `(sourceDropdown ?? []).filter(...)` over
+  // it, so the `{}` catch-all would crash the page's error boundary.
+  await page.route(
+    `${ORIGIN}/api/dropdown-options**`,
+    jsonRoute([{ id: 1, value: 'stoc', label: 'Stoc', is_active: true }]),
+  )
 }
 
 test.describe('CarPark Dispo workspace (route-mocked)', () => {
@@ -326,7 +334,7 @@ test.describe('CarPark Dispo workspace (route-mocked)', () => {
 
     // Zone 2 — pipeline stage tabs (DISPO_STAGES labels)
     await expect(page.getByRole('button', { name: /^Toate/ })).toBeVisible()
-    await expect(page.getByRole('button', { name: /^În stoc/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Pregătit Vânzare/ })).toBeVisible()
     await expect(page.getByRole('button', { name: /^Rezervat/ })).toBeVisible()
 
     // Zone 3 — table rows from the mocked /dispo/summary fixture
@@ -391,7 +399,11 @@ test.describe('CarPark Dispo workspace (route-mocked)', () => {
     await expect(dialog.getByText(`Rezervă ${ROW_READY_FOR_SALE.brand} ${ROW_READY_FOR_SALE.model}`)).toBeVisible()
 
     await dialog.getByPlaceholder('Nume client').fill('Maria Ionescu')
-    await dialog.locator('input[type="date"]').fill('2026-09-01')
+    // The dialog has TWO date inputs (start defaults to today; end is required
+    // and capped at start + 3 days — MAX_RESERVATION_DAYS). Fill the END date
+    // with a dynamic in-window value so the test doesn't rot with the clock.
+    const reservationEnd = new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    await dialog.locator('input[type="date"]').nth(1).fill(reservationEnd)
 
     const submitBtn = dialog.getByRole('button', { name: 'Rezervă', exact: true })
     await expect(submitBtn).toBeEnabled()
@@ -405,7 +417,7 @@ test.describe('CarPark Dispo workspace (route-mocked)', () => {
     expect(reserveRequest.url()).toContain(`/api/carpark/vehicles/${ROW_READY_FOR_SALE.id}/reserve`)
     expect(reserveRequestBody).toMatchObject({
       client_name: 'Maria Ionescu',
-      reservation_end: '2026-09-01',
+      reservation_end: reservationEnd,
     })
 
     // Success toast + dialog closes.
