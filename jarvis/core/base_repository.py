@@ -29,7 +29,36 @@ import logging
 import os
 import time as _time
 
-from database import get_db, get_cursor, release_db, dict_from_row
+# database is imported lazily: database.py runs init_db() at import time, and
+# the schema sync it triggers imports packages (e.g. core.notifications) whose
+# repositories import this module — a module-level `from database import ...`
+# here is therefore a circular import. These wrappers keep the same call-time
+# behavior and remain patchable as core.base_repository.get_db etc. in tests.
+
+
+def get_db():
+    """Lazy pass-through to database.get_db (see note above)."""
+    from database import get_db as _get_db
+    return _get_db()
+
+
+def get_cursor(conn):
+    """Lazy pass-through to database.get_cursor (see note above)."""
+    from database import get_cursor as _get_cursor
+    return _get_cursor(conn)
+
+
+def release_db(conn):
+    """Lazy pass-through to database.release_db (see note above)."""
+    from database import release_db as _release_db
+    return _release_db(conn)
+
+
+def dict_from_row(row):
+    """Lazy pass-through to database.dict_from_row (see note above)."""
+    from database import dict_from_row as _dict_from_row
+    return _dict_from_row(row)
+
 
 _logger = logging.getLogger('jarvis.db')
 _SLOW_MS = int(os.environ.get('SLOW_QUERY_MS', '200'))
