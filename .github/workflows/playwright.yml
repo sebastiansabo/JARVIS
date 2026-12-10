@@ -19,8 +19,18 @@ jobs:
     - name: Install frontend dependencies
       run: npm ci
       working-directory: jarvis/frontend
+    # A stalled CDN download can hang `playwright install` indefinitely (it
+    # burned the whole 60-min job timeout on 2026-12-10). Bound the step and
+    # retry once — the installer resumes, fetching only what is still missing.
     - name: Install Playwright Browsers
+      id: pw-install
       run: npx playwright install --with-deps
+      timeout-minutes: 15
+      continue-on-error: true
+    - name: Install Playwright Browsers (retry)
+      if: steps.pw-install.outcome == 'failure'
+      run: npx playwright install --with-deps
+      timeout-minutes: 15
     - name: Run Playwright tests
       run: npx playwright test
     - uses: actions/upload-artifact@v4
