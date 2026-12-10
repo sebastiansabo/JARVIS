@@ -13,29 +13,22 @@ jobs:
     - uses: actions/checkout@v4
     - uses: actions/setup-node@v4
       with:
-        node-version: lts/*
+        # Pinned: on Node >= 24.16 (and 26), Playwright <= 1.59's zip
+        # extraction hangs forever during `playwright install`
+        # (microsoft/playwright#41133) — `lts/*` now resolves to Node 26.
+        # 22 also matches the CI workflow's frontend job.
+        node-version: '22'
     - name: Install dependencies
       run: npm ci
     - name: Install frontend dependencies
       run: npm ci
       working-directory: jarvis/frontend
-    # A stalled CDN download can hang `playwright install` indefinitely (it
-    # burned the whole 60-min job timeout twice on 2026-12-10). Bound each
-    # attempt and retry: the installer resumes, fetching only what is still
-    # missing. A killed attempt leaves a stale __dirlock behind, so clear it
-    # before each try.
+    # `playwright install` can hang indefinitely (e.g. the Node >= 24.16
+    # extract hang above, or a stalled download): bound each attempt and
+    # retry — completed browsers are kept, so attempts make progress. A
+    # killed attempt leaves a stale __dirlock behind; clear it first.
     - name: Install Playwright Browsers
       timeout-minutes: 35
-      env:
-        # Both dbazure gateway mirrors are broken (2026-12-10):
-        # cdn.playwright.dev/dbazure reaches 100% then hangs forever, and
-        # playwright.download.prss.microsoft.com/dbazure returns HTTP 400
-        # GatewayExceptionResponse. The installer never rotates mirrors on a
-        # hang, so pin its third mirror — the storage bucket directly, which
-        # skips the dbazure gateway.
-        PLAYWRIGHT_DOWNLOAD_HOST: https://cdn.playwright.dev
-        # Surface the installer's internal download/extract logs if it stalls.
-        DEBUG: pw:install
       run: |
         for attempt in 1 2 3; do
           rm -rf ~/.cache/ms-playwright/__dirlock
