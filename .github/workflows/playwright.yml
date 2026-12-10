@@ -27,10 +27,13 @@ jobs:
     - name: Install Playwright Browsers
       timeout-minutes: 35
       env:
-        # cdn.playwright.dev served a stream that reached 100% and then hung
-        # forever (2026-12-10, three runs) — the installer never rotates
-        # mirrors on a hang, so pin the ESRP CDN mirror instead.
-        PLAYWRIGHT_DOWNLOAD_HOST: https://playwright.download.prss.microsoft.com/dbazure/download/playwright
+        # Both dbazure gateway mirrors are broken (2026-12-10):
+        # cdn.playwright.dev/dbazure reaches 100% then hangs forever, and
+        # playwright.download.prss.microsoft.com/dbazure returns HTTP 400
+        # GatewayExceptionResponse. The installer never rotates mirrors on a
+        # hang, so pin its third mirror — the storage bucket directly, which
+        # skips the dbazure gateway.
+        PLAYWRIGHT_DOWNLOAD_HOST: https://cdn.playwright.dev
         # Surface the installer's internal download/extract logs if it stalls.
         DEBUG: pw:install
       run: |
