@@ -26,6 +26,13 @@ jobs:
     # before each try.
     - name: Install Playwright Browsers
       timeout-minutes: 35
+      env:
+        # cdn.playwright.dev served a stream that reached 100% and then hung
+        # forever (2026-12-10, three runs) — the installer never rotates
+        # mirrors on a hang, so pin the ESRP CDN mirror instead.
+        PLAYWRIGHT_DOWNLOAD_HOST: https://playwright.download.prss.microsoft.com/dbazure/download/playwright
+        # Surface the installer's internal download/extract logs if it stalls.
+        DEBUG: pw:install
       run: |
         for attempt in 1 2 3; do
           rm -rf ~/.cache/ms-playwright/__dirlock
