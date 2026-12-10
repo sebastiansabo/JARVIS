@@ -763,6 +763,62 @@ class TestFillAnafPdf:
     def template_exists(self):
         return os.path.exists(self.TEMPLATE_PATH)
 
+    @staticmethod
+    def _extract_f10s_rows(result):
+        """Read back the filled PDF's F10S section as {row_tag: (c1_text, c2_text)}.
+
+        Since commit 654739f52, fill_anaf_pdf fills the flat <F10S> section of the
+        XFA datasets (standalone C1/C2 pairs plus a few named row elements),
+        keyed by row tags ('R01'...'R49', 'R301', 'R302') as produced by
+        compute_f10s(). The F10L Table1 path is only a fallback for legacy
+        templates without an F10S element.
+        """
+        import pikepdf
+        import xml.etree.ElementTree as ET
+        from accounting.bilant.anaf_parser import _F10S_STRUCTURE
+
+        result.seek(0)
+        pdf = pikepdf.Pdf.open(result)
+        try:
+            xfa = pdf.Root.AcroForm.XFA
+            for i in range(0, len(xfa), 2):
+                if str(xfa[i]) != 'datasets':
+                    continue
+                xml_data = bytes(xfa[i + 1].read_bytes())
+                root = ET.fromstring(xml_data)
+                ns = '{http://www.xfa.org/schema/xfa-data/1.0/}'
+                f10s = root.find(f'{ns}data').find('form1').find('F10S')
+                assert f10s is not None, 'template must contain <F10S> section'
+                children = list(f10s)
+                # Layout: [0] F10_info, [1] C1 (date), [2] C2 (date), then rows.
+                rows = {}
+                struct_idx = 0
+                child_idx = 3
+                while child_idx < len(children) and struct_idx < len(_F10S_STRUCTURE):
+                    tag = children[child_idx].tag
+                    row_tag, kind = _F10S_STRUCTURE[struct_idx]
+                    if kind == 'named':
+                        if tag != row_tag:
+                            child_idx += 1
+                            continue
+                        rows[row_tag] = (children[child_idx].find('C1').text,
+                                         children[child_idx].find('C2').text)
+                        struct_idx += 1
+                        child_idx += 1
+                    elif tag == 'C1' and child_idx + 1 < len(children) \
+                            and children[child_idx + 1].tag == 'C2':
+                        rows[row_tag] = (children[child_idx].text,
+                                         children[child_idx + 1].text)
+                        struct_idx += 1
+                        child_idx += 2
+                    else:
+                        child_idx += 1
+                assert len(rows) == len(_F10S_STRUCTURE), 'should resolve all 51 F10S rows'
+                return rows
+            raise AssertionError('XFA datasets stream not found in filled PDF')
+        finally:
+            pdf.close()
+
     def test_fill_basic_values(self, template_exists):
         if not template_exists:
             pytest.skip('ANAF template PDF not available')
@@ -774,17 +830,29 @@ class TestFillAnafPdf:
         assert len(data) > 100000  # Should be a substantial PDF
 
     def test_fill_with_prior_values(self, template_exists):
+        """prior_values fill the C1 (prior period) column of the F10S section.
+
+        Keys are F10S row tags ('R01'...) per compute_f10s() (commit 654739f52).
+        """
         if not template_exists:
             pytest.skip('ANAF template PDF not available')
         from accounting.bilant.anaf_parser import fill_anaf_pdf
         import pikepdf
         import xml.etree.ElementTree as ET
 
-        values = {'01': 5000, '35': 8000}
-        prior = {'01': 3000, '35': 6000}
-        result = fill_anaf_pdf(values, prior_values=prior)
+        values = {'R01': 5000, 'R35': 8000}
+        prior = {'R01': 3000, 'R35': 6000}
+        result = fill_anaf_pdf(values, prior_values=prior, form='F10S')
 
         # Verify by re-reading the filled PDF
+        rows = self._extract_f10s_rows(result)
+        assert rows['R01'] == ('3000', '5000')
+        assert rows['R35'] == ('6000', '8000')
+        # When prior_values are given, rows without prior data get explicit '0' in C1
+        assert rows['R02'][0] == '0'
+
+        # Independent positional check: R01 is the first standalone pair,
+        # directly after F10_info and the two date cells.
         result.seek(0)
         pdf = pikepdf.Pdf.open(result)
         xfa = pdf.Root.AcroForm.XFA
@@ -793,13 +861,10 @@ class TestFillAnafPdf:
                 xml_data = bytes(xfa[i + 1].read_bytes())
                 root = ET.fromstring(xml_data)
                 ns = '{http://www.xfa.org/schema/xfa-data/1.0/}'
-                table = root.find(f'{ns}data').find('form1').find('F10L').find('Table1')
-                r01 = table.find('R01')
-                assert r01.find('C2').text == '5000'
-                assert r01.find('C1').text == '3000'
-                r35 = table.find('R35')
-                assert r35.find('C2').text == '8000'
-                assert r35.find('C1').text == '6000'
+                f10s = root.find(f'{ns}data').find('form1').find('F10S')
+                children = list(f10s)
+                assert children[3].tag == 'C1' and children[3].text == '3000'
+                assert children[4].tag == 'C2' and children[4].text == '5000'
                 break
         pdf.close()
 
@@ -822,54 +887,46 @@ class TestFillAnafPdf:
         pdf.close()
 
     def test_fill_zero_values_skipped(self, template_exists):
+        """Zero C2 values are written as explicit '0' in the F10S section.
+
+        Historical name: zeros used to be skipped in the F10L Table1 path, but
+        ANAF requires every F10S cell filled, so commit 6314707dd writes an
+        explicit '0' instead. C1 (prior period) stays empty when no prior data
+        is provided.
+        """
         if not template_exists:
             pytest.skip('ANAF template PDF not available')
         from accounting.bilant.anaf_parser import fill_anaf_pdf
-        import pikepdf
-        import xml.etree.ElementTree as ET
 
-        values = {'01': 0, '02': 500}
-        result = fill_anaf_pdf(values)
-        result.seek(0)
-        pdf = pikepdf.Pdf.open(result)
-        xfa = pdf.Root.AcroForm.XFA
-        for i in range(0, len(xfa), 2):
-            if str(xfa[i]) == 'datasets':
-                xml_data = bytes(xfa[i + 1].read_bytes())
-                root = ET.fromstring(xml_data)
-                ns = '{http://www.xfa.org/schema/xfa-data/1.0/}'
-                table = root.find(f'{ns}data').find('form1').find('F10L').find('Table1')
-                r01 = table.find('R01')
-                # C2 for R01 should remain empty (zero skipped)
-                assert r01.find('C2').text is None or r01.find('C2').text == ''
-                r02 = table.find('R02')
-                assert r02.find('C2').text == '500'
-                break
-        pdf.close()
+        values = {'R01': 0, 'R02': 500}
+        result = fill_anaf_pdf(values, form='F10S')
+        rows = self._extract_f10s_rows(result)
+        # Zero (and missing) rows get explicit '0' in C2 — never left blank
+        assert rows['R01'][1] == '0'
+        assert rows['R03'][1] == '0'
+        assert rows['R02'][1] == '500'
+        # No prior_values passed: C1 cells are left untouched (empty)
+        assert rows['R01'][0] in (None, '')
+        assert rows['R02'][0] in (None, '')
 
     def test_fill_special_rows(self, template_exists):
-        """Test filling R301 via B-numbered '35a' key."""
+        """Test filling the special sub-rows R301/R302 (rd.05a / rd.05b).
+
+        compute_f10s() emits these directly as 'R301'/'R302' row tags; they are
+        standalone C1/C2 pairs between R05 and R06 in the F10S section.
+        """
         if not template_exists:
             pytest.skip('ANAF template PDF not available')
         from accounting.bilant.anaf_parser import fill_anaf_pdf
-        import pikepdf
-        import xml.etree.ElementTree as ET
 
-        values = {'35a': 77777}  # B numbering — maps to XFA element R301
-        result = fill_anaf_pdf(values)
-        result.seek(0)
-        pdf = pikepdf.Pdf.open(result)
-        xfa = pdf.Root.AcroForm.XFA
-        for i in range(0, len(xfa), 2):
-            if str(xfa[i]) == 'datasets':
-                xml_data = bytes(xfa[i + 1].read_bytes())
-                root = ET.fromstring(xml_data)
-                ns = '{http://www.xfa.org/schema/xfa-data/1.0/}'
-                table = root.find(f'{ns}data').find('form1').find('F10L').find('Table1')
-                r301 = table.find('R301')
-                assert r301.find('C2').text == '77777'
-                break
-        pdf.close()
+        values = {'R301': 77777, 'R302': 333}
+        result = fill_anaf_pdf(values, form='F10S')
+        rows = self._extract_f10s_rows(result)
+        assert rows['R301'][1] == '77777'
+        assert rows['R302'][1] == '333'
+        # Neighbouring rows must not receive these values
+        assert rows['R05'][1] == '0'
+        assert rows['R06'][1] == '0'
 
     def test_fill_missing_template_raises(self):
         from accounting.bilant.anaf_parser import fill_anaf_pdf
@@ -881,24 +938,12 @@ class TestFillAnafPdf:
         if not template_exists:
             pytest.skip('ANAF template PDF not available')
         from accounting.bilant.anaf_parser import fill_anaf_pdf
-        import pikepdf
-        import xml.etree.ElementTree as ET
 
-        values = {'01': 1234.56}
-        result = fill_anaf_pdf(values)
-        result.seek(0)
-        pdf = pikepdf.Pdf.open(result)
-        xfa = pdf.Root.AcroForm.XFA
-        for i in range(0, len(xfa), 2):
-            if str(xfa[i]) == 'datasets':
-                xml_data = bytes(xfa[i + 1].read_bytes())
-                root = ET.fromstring(xml_data)
-                ns = '{http://www.xfa.org/schema/xfa-data/1.0/}'
-                table = root.find(f'{ns}data').find('form1').find('F10L').find('Table1')
-                r01 = table.find('R01')
-                assert r01.find('C2').text == '1235'  # Rounded
-                break
-        pdf.close()
+        values = {'R01': 1234.56, 'R02': 99.4}
+        result = fill_anaf_pdf(values, form='F10S')
+        rows = self._extract_f10s_rows(result)
+        assert rows['R01'][1] == '1235'  # Rounded up
+        assert rows['R02'][1] == '99'    # Rounded down
 
 
 class TestAnafExportFormats:

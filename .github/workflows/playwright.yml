@@ -7,16 +7,38 @@ on:
 jobs:
   test:
     timeout-minutes: 60
-    runs-on: ubuntu-latest
+    # Pinned: Playwright 1.57 cannot install browsers on ubuntu-latest (26.04)
+    runs-on: ubuntu-24.04
     steps:
     - uses: actions/checkout@v4
     - uses: actions/setup-node@v4
       with:
-        node-version: lts/*
+        # Pinned: on Node >= 24.16 (and 26), Playwright <= 1.59's zip
+        # extraction hangs forever during `playwright install`
+        # (microsoft/playwright#41133) — `lts/*` now resolves to Node 26.
+        # 22 also matches the CI workflow's frontend job.
+        node-version: '22'
     - name: Install dependencies
       run: npm ci
+    - name: Install frontend dependencies
+      run: npm ci
+      working-directory: jarvis/frontend
+    # `playwright install` can hang indefinitely (e.g. the Node >= 24.16
+    # extract hang above, or a stalled download): bound each attempt and
+    # retry — completed browsers are kept, so attempts make progress. A
+    # killed attempt leaves a stale __dirlock behind; clear it first.
     - name: Install Playwright Browsers
-      run: npx playwright install --with-deps
+      timeout-minutes: 35
+      run: |
+        for attempt in 1 2 3; do
+          rm -rf ~/.cache/ms-playwright/__dirlock
+          if timeout 600 npx playwright install --with-deps; then
+            exit 0
+          fi
+          echo "playwright install attempt ${attempt} failed or stalled; retrying"
+        done
+        echo "playwright install failed after 3 attempts"
+        exit 1
     - name: Run Playwright tests
       run: npx playwright test
     - uses: actions/upload-artifact@v4

@@ -71,11 +71,15 @@ export default defineConfig({
     // },
   ],
 
-  /* Run your local dev server before starting the tests */
-  // webServer: {
-  //   command: 'npm run start',
-  //   url: 'http://localhost:3000',
-  //   reuseExistingServer: !process.env.CI,
-  // },
+  /* Run the frontend dev server before starting the tests.
+     carpark-dispo.spec.js targets http://127.0.0.1:5174 directly: it is fully
+     route-mocked, so it only needs the Vite server, not the Flask backend.
+     Locally, a dev server already running on 5174 is reused. */
+  webServer: {
+    command: 'npm --prefix jarvis/frontend run dev -- --host 127.0.0.1 --port 5174 --strictPort',
+    url: 'http://127.0.0.1:5174',
+    reuseExistingServer: !process.env.CI,
+    timeout: 120000,
+  },
 });
 
