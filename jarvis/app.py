@@ -130,6 +130,9 @@ def _register_blueprints(flask_app: Flask):
     from admin_routes import admin_bp
     flask_app.register_blueprint(admin_bp)
 
+    from mcp_read import mcp_read_bp
+    flask_app.register_blueprint(mcp_read_bp)
+
     from core.deeplink.routes import deeplink_bp
     flask_app.register_blueprint(deeplink_bp)
 
