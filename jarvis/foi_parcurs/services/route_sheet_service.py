@@ -38,15 +38,24 @@ _veh_repo = FPVehicleRepository()
 
 
 def _period(c: dict):
-    """(year, month) for a session — the actual drive START date (departure),
-    falling back to created_at. A session created in one month but driven on the
-    1st of the next belongs to the month it DROVE, not the month it was created,
-    so the foaie is gated to real drive activity within its month.
+    """(year, month) the session belongs to on its monthly Foaie de Parcurs.
+
+    A CLOSED (returned) drive is bucketed by the date it was closed — its
+    `return_datetime`, else the `returned_at` stamp — so a drive taken out across a
+    month boundary (out in November, returned in December) lands in the month it was
+    returned, not the month it departed. A still-open drive (`returned_at` NULL)
+    keeps its drive START month (departure, else created_at) until it actually
+    closes; a planned `return_datetime` pointing at the next month does not move it
+    early.
 
     `get_contracts` returns rows via `dict_from_row`, which serializes datetimes to
     ISO *strings*, so parse with `_as_dt` rather than isinstance-checking for
     `datetime` (that check always failed on string rows)."""
-    dt = _as_dt(c.get('departure_datetime')) or _as_dt(c.get('created_at'))
+    closed = _as_dt(c.get('returned_at'))
+    if closed:
+        dt = _as_dt(c.get('return_datetime')) or closed
+    else:
+        dt = _as_dt(c.get('departure_datetime')) or _as_dt(c.get('created_at'))
     return (dt.year if dt else None, dt.month if dt else None)
 
 
