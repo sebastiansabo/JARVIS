@@ -121,6 +121,7 @@ import { fmtDuration } from './duration'
 import ModifiedBadge from './ModifiedBadge'
 import { toast } from 'sonner'
 import { naiveDate } from '@/lib/naiveDate'
+import { sessionPeriod, showInternalForSheet } from './routeSheetScope'
 import { cn } from '@/lib/utils'
 import { CalendarTab } from './CalendarTab'
 import { ReportsTab } from './ReportsTab'
@@ -650,12 +651,13 @@ function RouteSheetsTable({ companyId, brand = '', toolbarSlot, documentType = '
   }, [storedData])
 
   const contracts = data?.contracts ?? []
-  // Group by the actual drive START date (departure), not created_at: a session
-  // created in July but driven on Aug 1 belongs to August's foaie, not July's.
-  const period = (c: (typeof contracts)[number]) => {
-    const d = (c.departure_datetime ? naiveDate(c.departure_datetime) : null) ?? new Date(c.created_at)
-    return { year: d.getFullYear(), month: d.getMonth() + 1 }
-  }
+  // Which month a session belongs to on its foaie — the date it was CLOSED
+  // (returned) if closed, else its drive START (departure), else created_at.
+  // Mirrors the backend route_sheet_service._period (shared in ./routeSheetScope)
+  // so the on-screen listing and the stored/aggregated sheet agree: a drive out
+  // across a month boundary lands in the month it was returned; an open drive stays
+  // in its start month until it closes.
+  const period = (c: (typeof contracts)[number]) => sessionPeriod(c)
 
   const years = React.useMemo(() => {
     const s = new Set<number>([now.getFullYear()])
@@ -787,14 +789,17 @@ function RouteSheetsTable({ companyId, brand = '', toolbarSlot, documentType = '
                 const kmStart = Number.isFinite(sheet.kmMin) ? sheet.kmMin : Math.min(...sheet.sessions.map((c) => c.km_start ?? 0))
                 const kmEnd = Number.isFinite(sheet.kmMax) ? sheet.kmMax : Math.max(...sheet.sessions.map((c) => c.km_end ?? 0))
                 const totalKm = Math.max(0, kmEnd - kmStart)
-                // "Sesiuni interne" toggle also filters this on-screen list: with it
-                // off, internal drives drop out and their km surface as gap rows
-                // (same as the PDF/Excel export). The KM span + header counts stay
-                // full (odometer continuity); only the displayed/gap rows change.
-                const visibleSessions = includeInternal ? sheet.sessions : sheet.sessions.filter((c) => !c.is_internal)
+                const stored = storedByVin.get(sheet.vin)
+                // "Sesiuni interne" toggle filters this on-screen list (and the Excel
+                // export): with it off, internal drives drop out and their km surface
+                // as gap rows. A FINALIZED (locked) foaie is frozen, though — it always
+                // shows its complete content regardless of the toggle, so flipping the
+                // switch never changes a locked sheet. The KM span + header counts stay
+                // full (odometer continuity) either way.
+                const showInternal = showInternalForSheet(stored, includeInternal)
+                const visibleSessions = showInternal ? sheet.sessions : sheet.sessions.filter((c) => !c.is_internal)
                 const anomalies = sessionAnomalies(sheet.sessions)
                 const clientCount = new Set(sheet.sessions.map((c) => c.client_name).filter(Boolean)).size
-                const stored = storedByVin.get(sheet.vin)
 
                 return (
                   <React.Fragment key={sheet.vin}>
@@ -857,7 +862,7 @@ function RouteSheetsTable({ companyId, brand = '', toolbarSlot, documentType = '
                                 <FileText className="mr-2 h-4 w-4" /> PDF (previzualizare)
                               </DropdownMenuItem>
                               <DropdownMenuItem asChild>
-                                <a href={foiParcursApi.getRouteSheetXlsxUrl(sheet.vin, filterYear, filterMonth, includeInternal)} download>
+                                <a href={foiParcursApi.getRouteSheetXlsxUrl(sheet.vin, filterYear, filterMonth, showInternal)} download>
                                   <FileSpreadsheet className="mr-2 h-4 w-4" /> Excel
                                 </a>
                               </DropdownMenuItem>
@@ -1055,7 +1060,8 @@ function RouteSheetsTable({ companyId, brand = '', toolbarSlot, documentType = '
             const ms = sessionsModalVin ? cars.find((c) => c.vin === sessionsModalVin) : null
             if (!ms) return null
             const mv = vinMap.get(ms.vin)
-            const msVisible = includeInternal ? ms.sessions : ms.sessions.filter((c) => !c.is_internal)
+            const msVisible = showInternalForSheet(storedByVin.get(ms.vin), includeInternal)
+              ? ms.sessions : ms.sessions.filter((c) => !c.is_internal)
             const msAnom = sessionAnomalies(ms.sessions)
             const rows = withGaps(msVisible, ms.kmMin, ms.kmMax)
             return (

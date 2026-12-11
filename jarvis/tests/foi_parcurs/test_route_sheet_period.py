@@ -38,3 +38,29 @@ def test_period_handles_datetime_created_at():
 def test_period_none_when_no_date_and_no_columns():
     c = {'year': None, 'month': None, 'created_at': None}
     assert _period(c) == (None, None)
+
+
+def test_period_uses_close_date_when_returned_across_month_boundary():
+    # Out Nov 27, actually RETURNED Dec 2 → the foaie month is December (the month
+    # it was closed), not the November month it departed.
+    c = {'departure_datetime': '2026-11-27T12:00:00',
+         'return_datetime': '2026-12-02T12:00:00',
+         'returned_at': '2026-12-02T14:30:00+00:00'}
+    assert _period(c) == (2026, 12)
+
+
+def test_period_open_session_stays_in_departure_month_despite_planned_return():
+    # Still out (returned_at NULL): the planned return_datetime points at next month,
+    # but an un-returned drive keeps its departure month until it actually closes.
+    c = {'departure_datetime': '2026-11-27T12:00:00',
+         'return_datetime': '2026-12-02T12:00:00',
+         'returned_at': None}
+    assert _period(c) == (2026, 11)
+
+
+def test_period_falls_back_to_returned_at_when_return_datetime_missing():
+    # Closed with no explicit return_datetime → use the returned_at close stamp.
+    c = {'departure_datetime': '2026-11-27T12:00:00',
+         'return_datetime': None,
+         'returned_at': '2026-12-01T09:00:00+00:00'}
+    assert _period(c) == (2026, 12)
